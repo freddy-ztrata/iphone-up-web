@@ -491,6 +491,16 @@ async function init() {
   renderItems();
   renderTotals();
 
+  if (window.iPhoneUpPixel) {
+    window.iPhoneUpPixel.initiateCheckout({
+      content_ids: state.items.map(it => it.model).filter(Boolean),
+      content_type: "product",
+      value: calcTotal(),
+      currency: "CLP",
+      num_items: state.items.length,
+    });
+  }
+
   regionDD = createDropdown("co-region", {
     placeholder: "Selecciona una región",
     onChange: (value, label) => {

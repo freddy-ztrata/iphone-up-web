@@ -56,11 +56,11 @@ app.use(helmet({
     directives: {
       defaultSrc: ["'self'"],
       // Permitir inline JS/CSS del sitio actual (que no usa bundler)
-      scriptSrc: ["'self'", "'unsafe-inline'", "https://sdk.mercadopago.com", "https://www.googletagmanager.com", "https://www.google-analytics.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://sdk.mercadopago.com", "https://www.googletagmanager.com", "https://www.google-analytics.com", "https://connect.facebook.net"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "https:", "blob:"],
-      connectSrc: ["'self'", "https://api.mercadopago.com", "https://www.google-analytics.com", "https://api.chilexpress.cl"],
+      connectSrc: ["'self'", "https://api.mercadopago.com", "https://www.google-analytics.com", "https://api.chilexpress.cl", "https://www.facebook.com", "https://connect.facebook.net"],
       frameSrc: ["'self'", "https://www.mercadopago.cl", "https://www.openstreetmap.org"],
       objectSrc: ["'none'"],
     },

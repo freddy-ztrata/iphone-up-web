@@ -350,6 +350,7 @@ function bindTrade() {
       const msg = `Hola, quiero vender mi ${state.tradeModel} ${state.tradeStorage}` +
                   (value ? ` (estimado hasta ${fmtCLP(value)})` : "") +
                   ". ¿Cuándo puedo agendar la evaluación?";
+      if (window.iPhoneUpPixel) window.iPhoneUpPixel.contact();
       window.open(`https://wa.me/56983265824?text=${encodeURIComponent(msg)}`, "_blank");
       return;
     }

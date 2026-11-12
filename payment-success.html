@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="es">
 <head>
+<!-- Meta Pixel -->
+<script src="/pixel.js"></script>
+<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=1510659157573218&ev=PageView&noscript=1" alt="" /></noscript>
 <meta charset="utf-8" />
 <base href="/" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -86,6 +89,24 @@
       </div>
       <div style="margin-top:10px;font-size:13px;color:#888">Estado: <strong style="color:#fff">${o.payment?.status || o.status}</strong></div>
     `;
+
+    const urlStatus = (params.get("collection_status") || params.get("status") || "").toLowerCase();
+    const orderPaid = o.payment?.status === "approved" || o.status === "approved";
+    const mpSaysPaid = urlStatus === "approved";
+    if ((orderPaid || mpSaysPaid) && window.iPhoneUpPixel) {
+      const ids = (o.items || []).map(i => i.model || (i.phoneId != null ? String(i.phoneId) : null)).filter(Boolean);
+      let value = Number(o.total);
+      if (!Number.isFinite(value)) {
+        value = (o.items || []).reduce((a, i) => a + (Number(i.price) || 0), 0);
+      }
+      window.iPhoneUpPixel.purchase({
+        value,
+        currency: "CLP",
+        content_ids: ids,
+        content_type: "product",
+        num_items: (o.items || []).length,
+      }, o.id);
+    }
   } catch (err) {
     root.innerHTML = "<p style='color:#ff6b6b;margin:0'>" + err.message + "</p>";
   }

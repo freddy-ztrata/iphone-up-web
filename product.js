@@ -215,6 +215,16 @@ function renderAll() {
 
   // Specs grid
   renderSpecs(specs);
+
+  if (window.iPhoneUpPixel) {
+    window.iPhoneUpPixel.viewContent({
+      content_ids: [model.name],
+      content_name: model.name,
+      content_type: "product",
+      value: Number(variant.p) || 0,
+      currency: "CLP",
+    });
+  }
 }
 
 // Render gallery thumbnails (imagen principal + galería subida). Oculto si ≤1 imagen.

@@ -178,6 +178,7 @@ app.js      → home page logic (catalog grid, filters, trade-in, FAQ, cart draw
 product.js  → product page logic (parses ?id=&m=&s=, renders gallery/variants/specs/related)
 checkout.js → checkout logic (fetch regions/comunas/quote → POST preference → MP redirect)
 checkout.css→ checkout-specific styles (the rest still come from styles.css)
+pixel.js    → Meta Pixel (dataset 1510659157573218): init + PageView, helpers ViewContent / InitiateCheckout / Purchase / Contact
 ```
 
 **Script load order matters.** `data.js` must load before `app.js` (home), before `specs.js` + `product.js` (product page), and before `checkout.js` (checkout). All cross-file communication happens through `window.*` globals — there are no ES modules.
@@ -371,7 +372,7 @@ The store map is an `<iframe>` of OpenStreetMap (no API key, no tracking) tinted
 - **El bootstrap user solo se crea si NO hay usuarios activos.** Después de tener al menos uno, las env vars `ADMIN_BOOTSTRAP_*` se ignoran. Para resetear, usa `npm run create-user`.
 - **Sessions persisten en la misma DB.** Logout invalida la sesión inmediatamente; cambiar `SESSION_SECRET` invalida TODAS las sesiones (forzar logout global).
 - **No poner `PRAGMA` en archivos de migración SQL.** El runner las envuelve en `BEGIN/COMMIT` y SQLite rechaza `PRAGMA synchronous` / `journal_mode` dentro de una transacción con `Safety level may not be changed inside a transaction`. Los PRAGMA de conexión se setean en `server/db.js` antes de correr migraciones. Las `.sql` solo deberían tener `CREATE TABLE / CREATE INDEX / INSERT`.
-- **CSP de helmet es estricta** (`server/index.js`). Si vas a agregar un script externo (otra CDN, otro pixel de analytics), tenés que agregar el origen a `scriptSrc` / `connectSrc` o el navegador lo bloquea silenciosamente. Síntoma típico: el admin queda en pantalla negra porque Alpine no carga y `x-cloak` nunca se remueve. Siempre que se pueda, preferir self-hostear (ver `assets/vendor/`).
+- **CSP de helmet es estricta** (`server/index.js`). Si vas a agregar un script externo (otra CDN, otro pixel de analytics), tenés que agregar el origen a `scriptSrc` / `connectSrc` o el navegador lo bloquea silenciosamente. Síntoma típico: el admin queda en pantalla negra porque Alpine no carga y `x-cloak` nunca se remueve. Siempre que se pueda, preferir self-hostear (ver `assets/vendor/`). El Meta Pixel (`pixel.js`, dataset `1510659157573218`) ya está autorizado en la CSP global: `scriptSrc` incluye `https://connect.facebook.net` y `connectSrc` incluye `https://www.facebook.com` y `https://connect.facebook.net`. No lo agregues a `admin.html` ni a las previews de email. No toques la CSP específica de `/admin` para esto.
 - **El navegador cachea agresivamente HTML/JS del admin** aunque el server envíe `Cache-Control: no-cache`. Después de cada deploy de cambios al frontend del admin, usar Ctrl+Shift+R (refresh duro) o ventana incógnita para verificar. Útil tener DevTools → Network → "Disable cache" durante desarrollo.
 
 ## Reference: design source
