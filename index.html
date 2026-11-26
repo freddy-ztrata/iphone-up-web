@@ -40,6 +40,27 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <link rel="icon" href="assets/logo-mark.jpg" />
 <link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css" />
+<!-- Black Friday 2026: el banner se muestra hasta el domingo 6/12/2026 23:59:59 hora de Chile
+     (America/Santiago; en diciembre rige horario de verano CLST = UTC-3 ⇒ corte 2026-12-07T03:00Z).
+     Va inline en el <head> para decidir antes del primer render (sin parpadeo del hero).
+     Sin JS o pasada la fecha, se ve el hero de siempre. ?bf=on / ?bf=off fuerza el estado para revisar. -->
+<script>
+(function () {
+  var END = Date.parse("2026-12-07T00:00:00-03:00");
+  var force = /[?&]bf=(on|off)(?:&|$)/.exec(location.search);
+  var now = Date.now();
+  if (force ? force[1] !== "on" : now >= END) return;
+  var root = document.documentElement;
+  root.classList.add("bf-on");
+  var font = document.createElement("link");
+  font.rel = "preload"; font.as = "font"; font.type = "font/woff2"; font.crossOrigin = "anonymous";
+  font.href = "/assets/fonts/intertight-800-latin.woff2";
+  document.head.appendChild(font);
+  // Si la página queda abierta al cruzar la medianoche del 6/12, retirar el banner en vivo.
+  if (!force && END - now < 864e5) setTimeout(function () { root.classList.remove("bf-on"); }, END - now);
+})();
+</script>
+<link rel="stylesheet" href="black-friday.css" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -116,6 +137,45 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <a href="https://www.instagram.com/iphoneup.cl/" target="_blank" rel="noopener">Instagram @iphoneup.cl</a>
   </div>
 </header>
+
+<!-- ============== BLACK FRIDAY 2026 (ver black-friday.css) ============== -->
+<section class="bf" aria-labelledby="bf-title">
+  <div class="bf-neon" aria-hidden="true"></div>
+  <div class="bf-fade" aria-hidden="true"></div>
+  <div class="bf-inner">
+    <div class="bf-visual" aria-hidden="true">
+      <div class="bf-glow"></div>
+      <img class="bf-phone bf-p1" src="assets/iphones/variants/16-pro.webp" alt="" width="424" height="524" loading="lazy" decoding="async" />
+      <img class="bf-phone bf-p2" src="assets/iphones/iphone-17-pro-max.webp" alt="" width="356" height="446" decoding="async" />
+      <img class="bf-phone bf-p3" src="assets/iphones/iphone-16.webp" alt="" width="546" height="666" loading="lazy" decoding="async" />
+      <div class="bf-sticker">Solo<br>hasta<br>el 6/12<small>Black Friday</small></div>
+    </div>
+    <div class="bf-copy">
+      <p class="bf-badge"><span class="bf-dot" aria-hidden="true"></span>Black Friday · iPhone UP</p>
+      <h1 id="bf-title">Nos volvimos<br><span class="bf-acc">locos.</span></h1>
+      <p class="bf-sub">Con los precios, no con la calidad. <b>iPhones verificados, con garantía y tienda<span class="bf-d"> física</span> en Providencia.</b></p>
+      <ul class="bf-prices" aria-label="Precios Black Friday">
+        <li class="bf-pr"><span class="bf-pr-m">iPhone 17</span><span class="bf-pr-l">desde</span><strong class="bf-pr-v">$750.000</strong></li>
+        <li class="bf-pr"><span class="bf-pr-m">iPhone 16</span><span class="bf-pr-l">desde</span><strong class="bf-pr-v">$580.000</strong></li>
+        <li class="bf-pr"><span class="bf-pr-m">iPhone 15</span><span class="bf-pr-l">desde</span><strong class="bf-pr-v">$470.000</strong></li>
+        <li class="bf-pr"><span class="bf-pr-m">iPhone 13</span><span class="bf-pr-l">desde</span><strong class="bf-pr-v">$280.000</strong></li>
+      </ul>
+      <div class="bf-row">
+        <p class="bf-until"><span aria-hidden="true">⏳</span><span>Solo hasta el <b>domingo 6 de diciembre</b></span></p>
+        <div class="bf-ctas">
+          <a class="bf-btn" href="/catalogo">Ver ofertas <span aria-hidden="true">→</span></a>
+          <a class="bf-btn2" href="https://www.instagram.com/iphoneup.cl/" target="_blank" rel="noopener" aria-label="Escribe BLACK por DM en Instagram (se abre en una pestaña nueva)">Escribe BLACK por DM</a>
+        </div>
+      </div>
+      <ul class="bf-trust">
+        <li class="bf-d-only">100% originales</li>
+        <li>Garantía de hasta 12 meses por escrito</li>
+        <li class="bf-d-only">Revisado frente a ti</li>
+        <li>Tienda<span class="bf-d"> en Padre Mariano 98</span><span class="bf-m"> física</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
 
 <!-- ============== HERO ============== -->
 <section class="hero">
