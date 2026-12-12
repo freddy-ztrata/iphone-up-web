@@ -23,6 +23,10 @@ try { seedIfEmpty(); } catch (err) { console.error("[boot] seed failed:", err.me
 // Genera variantes capacidad × color (colores reales de Apple, desactivadas). Idempotente.
 try { require("./lib/color-seed").seedColorsIfNeeded(); } catch (err) { console.error("[boot] color seed failed:", err.message); }
 
+// Precios "hasta" de recompra. Solo si la key no existe: no pisa lo que el
+// equipo ya editó en el admin. Los valores son los de catalog-extras, tal cual.
+try { require("./lib/settings").seedTradeinPricesIfNeeded(); } catch (err) { console.error("[boot] trade-in seed failed:", err.message); }
+
 // Producto de prueba ($500, activo) para testear el flujo de compra. Idempotente (una vez).
 try { require("./lib/test-product").ensureTestProduct(); } catch (err) { console.error("[boot] test product failed:", err.message); }
 
@@ -162,17 +166,23 @@ const USE_DB_CATALOG = process.env.USE_DB_CATALOG !== "false";
 // frontend público que ahora espera 1 entrada por modelo (plano). Servir vacío
 // degrada con gracia (no rompe el JS) y conserva cartStore/fmtCLP para que el
 // checkout siga operando.
-const EMPTY_CATALOG_JS = [
-  "window.CATALOG=[];",
-  "window.TESTIMONIALS=[];window.STATS=[];window.FAQS=[];window.TRADEIN_PRICES={};",
-  'window.fmtCLP=function(n){return "$"+Number(n).toLocaleString("es-CL");};',
-  'window.cartStore={key:"iphoneup_cart_v1",read(){try{return JSON.parse(sessionStorage.getItem(this.key)||"[]")}catch(e){return[]}},write(i){sessionStorage.setItem(this.key,JSON.stringify(i))},add(i){var c=this.read();c.push(i);this.write(c);return c},remove(x){var c=this.read();c.splice(x,1);this.write(c);return c},count(){return this.read().length}};',
-].join("\n");
+function emptyCatalogJs() {
+  // El catálogo de productos se apaga, pero la recompra vive en settings y
+  // sigue publicándose: no depende de USE_DB_CATALOG.
+  let tradein = {};
+  try { tradein = require("./lib/settings").getTradeinPrices(); } catch { /* DB caída: el home cae al aviso de cotizar en tienda */ }
+  return [
+    "window.CATALOG=[];",
+    `window.TESTIMONIALS=[];window.STATS=[];window.FAQS=[];window.TRADEIN_PRICES=${JSON.stringify(tradein)};`,
+    'window.fmtCLP=function(n){return "$"+Number(n).toLocaleString("es-CL");};',
+    'window.cartStore={key:"iphoneup_cart_v1",read(){try{return JSON.parse(sessionStorage.getItem(this.key)||"[]")}catch(e){return[]}},write(i){sessionStorage.setItem(this.key,JSON.stringify(i))},add(i){var c=this.read();c.push(i);this.write(c);return c},remove(x){var c=this.read();c.splice(x,1);this.write(c);return c},count(){return this.read().length}};',
+  ].join("\n");
+}
 
 function sendEmptyCatalog(res) {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache");
-  res.send(EMPTY_CATALOG_JS);
+  res.send(emptyCatalogJs());
 }
 
 app.get("/data.js", (req, res) => {

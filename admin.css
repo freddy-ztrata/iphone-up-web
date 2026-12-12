@@ -1437,6 +1437,35 @@
 }
 .ac-json-editor:focus { outline: none; border-color: var(--accent); color: var(--text); }
 
+/* ============== RECOMPRA ============== */
+.ac-tradein-lead { max-width: 760px; margin: -8px 0 16px; }
+.ac-page-sub .ac-role-pill { margin-left: 8px; vertical-align: 1px; }
+.ac-tradein { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+.ac-tradein-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px;
+}
+.ac-tradein-top { display: flex; gap: 8px; align-items: flex-end; }
+.ac-tradein-top .ac-field { flex: 1; min-width: 0; }
+.ac-tradein-top .ac-icon-btn { margin-bottom: 2px; flex: 0 0 auto; }
+.ac-tradein-cap-wrap { margin-top: 10px; }
+.ac-tradein-cap {
+  display: grid;
+  grid-template-columns: minmax(96px, 150px) minmax(0, 1fr) 40px;
+  gap: 8px;
+  align-items: end;
+}
+.ac-tradein-cap .ac-icon-btn { margin-bottom: 2px; }
+.ac-tradein-error { color: var(--danger); font-size: 12px; margin: 4px 0 0; }
+.ac-tradein-tools { margin-top: 12px; }
+.ac-tradein-json {
+  max-width: 760px; margin-top: 12px;
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+}
+.ac-tradein-json .ac-json-editor { min-height: 180px; }
+
 /* ============== ANALÍTICA: rango ============== */
 .ac-range { gap: 4px; }
 .ac-range-btn {
@@ -1517,7 +1546,13 @@
     transition: transform .25s ease;
     box-shadow: 16px 0 48px rgba(0,0,0,0.65);
   }
-  .ac-sidebar.ac-sidebar-expanded { transform: translateX(0); }
+  /* La regla de arriba incluye `.ac-app:has(.ac-sidebar-expanded) .ac-sidebar`
+     (especificidad mayor) con translateX(-100%). Sin este segundo selector el
+     menú ☰ abre el velo pero el sidebar se queda fuera de la pantalla. */
+  .ac-sidebar.ac-sidebar-expanded,
+  .ac-app:has(.ac-sidebar-expanded) .ac-sidebar.ac-sidebar-expanded {
+    transform: translateX(0);
+  }
   .ac-main, .ac-app:has(.ac-sidebar-expanded) .ac-main { margin-left: 0; }
   /* Abierto siempre muestra las etiquetas: es un menú, no un rail. Y el badge
      vuelve al borde derecho (la regla base lo superpone al ícono). */
@@ -1560,7 +1595,9 @@
   .ac-kpi { padding: 16px; }
   .ac-kpi-value { font-size: 28px; }
   .ac-panel { padding: 16px 14px; }
-  .ac-setting-card, .ac-sys-overall { padding: 16px 14px; }
+  .ac-setting-card, .ac-sys-overall, .ac-tradein-card { padding: 16px 14px; }
+  .ac-tradein-cap { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) 44px; }
+  .ac-tradein-cap .ac-icon-btn { align-self: end; margin-bottom: 0; }
   .ac-sys-list { padding: 2px 14px; }
   .ac-setting-actions > * { flex: 1 1 auto; }
 

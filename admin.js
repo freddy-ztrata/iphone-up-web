@@ -24,12 +24,14 @@ function adminApp() {
     system: { loading: false, error: "", updatedAt: null, showJson: false },
     payFee: { enabled: true, pct: 3.5, saving: false },
     // Editor visual de recompra. `models` son filas de UI (con `id` para el
-    // :key de Alpine y `error` para el mensaje inline); el objeto que espera el
-    // backend se arma recién al guardar. `json` es el modo técnico, oculto.
+    // :key de Alpine). El objeto que espera el backend se arma recién al
+    // guardar. `display` es el precio con formato chileno ($1.234.567).
+    // `json` es el modo para pegar un bloque, oculto.
     tradein: {
-      models: [], isDefault: true, loading: false, saving: false,
-      error: "", showJson: false, json: "", jsonError: "", seq: 1,
+      models: [], isDefault: true, loading: false, saving: false, dirty: false,
+      error: "", filter: "", showJson: false, json: "", jsonError: "", seq: 1,
     },
+    TRADEIN_CAPS: ["64GB", "128GB", "256GB", "512GB", "1TB"],
     loadingProducts: false,
 
     // Carritos abandonados
@@ -161,6 +163,7 @@ function adminApp() {
       { id: "coupons",   label: "Cupones",   icon: "🎟" },
       { id: "orders",    label: "Órdenes",   icon: "▤" },
       { id: "carts",     label: "Carritos",  icon: "🛒" },
+      { id: "recompra",  label: "Recompra",  icon: "💰" },
       { id: "settings",  label: "Ajustes",   icon: "⚙" },
     ],
 
@@ -232,7 +235,7 @@ function adminApp() {
         }
         if (this._gPressed) {
           // 'r' de "recuperación" — 'c' ya la usan los cupones.
-          const map = { p: "catalog", o: "orders", s: "stock", c: "coupons", d: "dashboard", u: "settings", r: "carts" };
+          const map = { p: "catalog", o: "orders", s: "stock", c: "coupons", d: "dashboard", u: "settings", r: "carts", v: "recompra" };
           const target = map[e.key.toLowerCase()];
           if (target) { this.goto(target); this._gPressed = false; }
         }
@@ -287,8 +290,8 @@ function adminApp() {
       // En móvil el sidebar tapa el contenido: navegar implica cerrarlo.
       if (this.isMobile()) this.sidebarExpanded = false;
       if (viewId !== "analytics") this.stopRealtime();
-      // Un editor no tiene Ajustes: si llega ahí por atajo, lo mandamos al inicio.
-      if (viewId === "settings" && !this.isAdmin) viewId = "dashboard";
+      // Un editor no tiene Ajustes ni Recompra: si llega ahí por atajo, al inicio.
+      if ((viewId === "settings" || viewId === "recompra") && !this.isAdmin) viewId = "dashboard";
       this.view = viewId;
       if (viewId === "catalog") this.loadProducts();
       if (viewId === "stock") this.loadProducts();
@@ -297,12 +300,13 @@ function adminApp() {
       if (viewId === "carts") { this.cartPage.offset = 0; this.loadCarts(); }
       if (viewId === "dashboard") this.loadDashboard();
       if (viewId === "analytics") this.loadAnalytics();
-      if (viewId === "settings") { this.loadUsers(); this.loadSystemInfo(); this.loadPaymentFee(); this.loadTradein(); this.loadEmails(); }
+      if (viewId === "recompra") this.loadTradein();
+      if (viewId === "settings") { this.loadUsers(); this.loadSystemInfo(); this.loadPaymentFee(); this.loadEmails(); }
     },
 
     // Vistas visibles según rol (el sidebar itera sobre esto, no sobre `nav`).
     get visibleNav() {
-      return this.isAdmin ? this.nav : this.nav.filter(n => n.id !== "settings");
+      return this.isAdmin ? this.nav : this.nav.filter(n => n.id !== "settings" && n.id !== "recompra");
     },
 
     // Contador rojo en el sidebar: lo que hay que HACER, no lo que hay.
@@ -566,40 +570,243 @@ function adminApp() {
     },
 
     // ----- Precios de recompra (trade-in) -----
-    // Se editan como JSON crudo a propósito: es un mapa modelo → capacidad →
-    // precio con decenas de entradas, y una tabla con inputs sería mucho más
-    // lenta de actualizar que pegar el bloque nuevo que manda el cliente.
+    // Una fila por modelo y, adentro, una por capacidad: la misma granularidad
+    // del cotizador público. El precio se tipea con puntos de miles ($1.234.567)
+    // y al guardar se manda el entero en pesos.
+    touchTradein() {
+      this.tradein.dirty = true;
+      this.tradein.error = "";
+    },
+    formatTradePrice(raw) {
+      const digits = String(raw ?? "").replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 8);
+      if (!digits) return "";
+      return "$" + digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    },
+    onTradePriceInput(cap, event) {
+      const formatted = this.formatTradePrice(event.target.value);
+      cap.display = formatted;
+      cap.error = "";
+      event.target.value = formatted;
+      this.touchTradein();
+    },
+    tradeCapRank(label) {
+      const m = String(label || "").trim().match(/^(\d+)\s*(GB|TB)$/i);
+      if (!m) return Number.MAX_SAFE_INTEGER;
+      const n = Number(m[1]);
+      return m[2].toUpperCase() === "TB" ? n * 1024 : n;
+    },
+    nextTradeCap(model) {
+      const used = new Set(model.caps.map(c => String(c.label || "").replace(/\s+/g, "").toUpperCase()));
+      return this.TRADEIN_CAPS.find(c => !used.has(c)) || "";
+    },
+    pricesToRows(prices) {
+      this.tradein.models = Object.entries(prices || {}).map(([name, caps]) => ({
+        id: this.tradein.seq++,
+        name,
+        error: "",
+        caps: Object.entries(caps || {}).map(([label, price]) => ({
+          id: this.tradein.seq++,
+          label,
+          display: this.formatTradePrice(price),
+          error: "",
+        })),
+      }));
+    },
+    tradeinVisible() {
+      const q = this.tradein.filter.trim().toLowerCase();
+      if (!q) return this.tradein.models;
+      return this.tradein.models.filter(m =>
+        String(m.name || "").toLowerCase().includes(q) ||
+        m.caps.some(c => String(c.label || "").toLowerCase().includes(q))
+      );
+    },
+    // Arma el body del PATCH y marca errores inline. No manda nada.
+    tradeinPayload() {
+      const prices = {};
+      const seen = new Set();
+      let error = "";
+      const fail = (msg) => { if (!error) error = msg; };
+      for (const model of this.tradein.models) {
+        model.error = "";
+        const name = String(model.name || "").trim();
+        const caps = [];
+        let capError = false;
+        for (const cap of model.caps) {
+          cap.error = "";
+          const labelRaw = String(cap.label || "").trim();
+          const digits = String(cap.display || "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+          if (!labelRaw && !digits) continue;
+          const match = labelRaw.match(/^(\d{1,4})\s*(GB|TB)$/i);
+          if (!match || Number(match[1]) <= 0) {
+            cap.error = "Usa 64GB, 128GB, 256GB, 512GB o 1TB";
+            capError = true;
+            fail(name ? `${name}: ${cap.error}` : cap.error);
+            continue;
+          }
+          const label = `${Number(match[1])}${match[2].toUpperCase()}`;
+          if (caps.some(c => c.label === label)) {
+            cap.error = "Capacidad repetida";
+            capError = true;
+            fail(`${name || "Un modelo"}: ${label} está dos veces`);
+            continue;
+          }
+          if (!digits) {
+            cap.error = "Ingresa el precio";
+            capError = true;
+            fail(`${name || "Un modelo"} ${label}: falta el precio`);
+            continue;
+          }
+          const n = Number(digits);
+          if (!Number.isInteger(n) || n <= 0) {
+            cap.error = "Tiene que ser un entero mayor a 0";
+            capError = true;
+            fail(`${name || "Un modelo"} ${label}: ${cap.error}`);
+            continue;
+          }
+          if (n > 50000000) {
+            cap.error = "Supera $50.000.000";
+            capError = true;
+            fail(`${name || "Un modelo"} ${label}: ${cap.error}`);
+            continue;
+          }
+          caps.push({ label, price: n });
+        }
+        if (capError) continue;
+        if (!caps.length) {
+          if (name) {
+            model.error = "Agrega una capacidad con precio, o quita el modelo";
+            fail(`${name}: ${model.error}`);
+          }
+          continue;
+        }
+        if (!name) {
+          model.error = "Falta el nombre del modelo";
+          fail(model.error);
+          continue;
+        }
+        if (name.length > 80) {
+          model.error = "Nombre demasiado largo";
+          fail(model.error);
+          continue;
+        }
+        const key = name.toLowerCase();
+        if (seen.has(key)) {
+          model.error = "Modelo duplicado";
+          fail(`Modelo duplicado: ${name}`);
+          continue;
+        }
+        seen.add(key);
+        caps.sort((a, b) => this.tradeCapRank(a.label) - this.tradeCapRank(b.label));
+        prices[name] = {};
+        for (const c of caps) prices[name][c.label] = c.price;
+      }
+      return { prices, error };
+    },
+    applyTradeinResponse(t) {
+      this.pricesToRows(t.prices);
+      this.tradein.isDefault = !!t.isDefault;
+      this.tradein.dirty = false;
+      this.tradein.error = "";
+      this.tradein.jsonError = "";
+    },
     async loadTradein() {
       this.tradein.loading = true;
+      this.tradein.error = "";
       try {
         const t = await this.api("GET", "/settings/tradein");
-        this.tradein.text = JSON.stringify(t.prices, null, 2);
-        this.tradein.isDefault = !!t.isDefault;
+        this.applyTradeinResponse(t);
       } catch (err) { this.toast(err.message, "error"); }
       finally { this.tradein.loading = false; }
     },
+    addTradeModel() {
+      const id = this.tradein.seq++;
+      this.tradein.models.push({
+        id, name: "", error: "",
+        caps: [{ id: this.tradein.seq++, label: "128GB", display: "", error: "" }],
+      });
+      this.tradein.filter = "";
+      this.touchTradein();
+    },
+    async removeTradeModel(model) {
+      const label = String(model.name || "").trim() || "este modelo";
+      if (!(await this.askConfirm(`¿Quitar ${label} de la recompra? Deja de aparecer en el sitio al guardar.`))) return;
+      this.tradein.models = this.tradein.models.filter(m => m.id !== model.id);
+      this.touchTradein();
+    },
+    addTradeCap(model) {
+      model.caps.push({
+        id: this.tradein.seq++,
+        label: this.nextTradeCap(model),
+        display: "",
+        error: "",
+      });
+      this.touchTradein();
+    },
+    removeTradeCap(model, cap) {
+      model.caps = model.caps.filter(c => c.id !== cap.id);
+      this.touchTradein();
+    },
     async saveTradein() {
       if (this.tradein.saving) return;
-      let parsed;
-      try { parsed = JSON.parse(this.tradein.text); }
-      catch (err) { this.toast("JSON inválido: " + err.message, "error"); return; }
+      const { prices, error } = this.tradeinPayload();
+      if (error) {
+        this.tradein.error = error;
+        this.toast(error, "error");
+        return;
+      }
+      if (!Object.keys(prices).length) {
+        const ok = await this.askConfirm("No queda ningún precio. El sitio deja de mostrar el “hasta” y pide cotizar en tienda. ¿Guardar así?");
+        if (!ok) return;
+      }
       this.tradein.saving = true;
       try {
-        const t = await this.api("PATCH", "/settings/tradein", { prices: parsed });
-        this.tradein.text = JSON.stringify(t.prices, null, 2);
-        this.tradein.isDefault = false;
+        const t = await this.api("PATCH", "/settings/tradein", { prices });
+        this.applyTradeinResponse(t);
         this.toast("Precios de recompra guardados ✓", "success");
-      } catch (err) { this.toast(err.message, "error"); }
-      finally { this.tradein.saving = false; }
+      } catch (err) {
+        this.tradein.error = err.message;
+        this.toast(err.message, "error");
+      } finally {
+        this.tradein.saving = false;
+      }
     },
     async resetTradein() {
       if (!(await this.askConfirm("¿Volver a los precios de recompra de fábrica? Se pierden los valores editados."))) return;
       try {
         const t = await this.api("POST", "/settings/tradein/reset");
-        this.tradein.text = JSON.stringify(t.prices, null, 2);
-        this.tradein.isDefault = true;
+        this.applyTradeinResponse(t);
         this.toast("Precios restaurados", "success");
       } catch (err) { this.toast(err.message, "error"); }
+    },
+    toggleTradeinJson() {
+      this.tradein.showJson = !this.tradein.showJson;
+      if (!this.tradein.showJson) return;
+      const draft = {};
+      for (const model of this.tradein.models) {
+        const name = String(model.name || "").trim() || "(sin nombre)";
+        draft[name] = {};
+        for (const cap of model.caps) {
+          const label = String(cap.label || "").trim() || "(sin capacidad)";
+          const digits = String(cap.display || "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+          draft[name][label] = digits ? Number(digits) : "";
+        }
+      }
+      this.tradein.json = JSON.stringify(draft, null, 2);
+      this.tradein.jsonError = "";
+    },
+    applyTradeinJson() {
+      let parsed;
+      try { parsed = JSON.parse(this.tradein.json); }
+      catch (err) { this.tradein.jsonError = "JSON inválido: " + err.message; return; }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        this.tradein.jsonError = "Tiene que ser un objeto { modelo: { capacidad: precio } }.";
+        return;
+      }
+      this.pricesToRows(parsed);
+      this.tradein.jsonError = "";
+      this.tradein.showJson = false;
+      this.touchTradein();
+      this.toast("JSON aplicado al editor. Revisa y guarda para publicarlo.", "success");
     },
 
     // ----- Carritos abandonados -----
@@ -1881,6 +2088,7 @@ function adminApp() {
           { label: "Ajuste masivo de precios", hint: "Con vista previa y deshacer", icon: "↗", action: () => { this.goto("catalog"); this.openBulkPrice(); } },
           { label: "Exportar inventario a CSV", icon: "⬇", action: () => this.exportInventory() },
           { label: "Exportar órdenes a CSV", hint: "Respeta los filtros activos", icon: "⬇", action: () => this.exportOrders() },
+          { label: "Editar precios de recompra", hint: "Vende tu iPhone · hasta", icon: "💰", action: () => this.goto("recompra") },
           { label: "Configurar emails", hint: "Remitente, recordatorios, follow-up", icon: "✉", action: () => this.openEmailSettings() },
           { label: "Ver log de emails", hint: "Qué salió y qué falló", icon: "✉", action: () => this.openEmailSettings("log") },
           { label: "Correr el ciclo de emails ahora", hint: "Sin esperar el intervalo", icon: "↻", action: () => { this.openEmailSettings(); this.runEmailScheduler(); } },

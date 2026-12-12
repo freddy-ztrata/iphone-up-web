@@ -198,8 +198,8 @@ function buildDataJs() {
   // Excluimos del catálogo público los productos sin variantes vendibles (sin
   // modelos o con modelos sin storages) para no romper el render del frontend.
   const catalog = buildPublicCatalog();
-  // TRADEIN_PRICES ya es editable desde el admin (tabla `settings`);
-  // catalog-extras queda como default de fábrica. TESTIMONIALS/STATS/FAQS
+  // TRADEIN_PRICES sale de settings (admin → Recompra). catalog-extras es el
+  // default de fábrica, sembrado al primer boot. TESTIMONIALS/STATS/FAQS
   // siguen hardcodeados — son texto editorial, no operación diaria.
   const extras = require("./catalog-extras");
 

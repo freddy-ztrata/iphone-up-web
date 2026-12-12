@@ -25,7 +25,7 @@ server/routes/emails.js      → /api/cart/* (captura/restauración) + /api/emai
 server/routes/admin/*.js     → /api/admin/* (auth, products, coupons, orders, users, audit, uploads, dashboard, analytics, settings, carts, emails)
 server/middleware/auth.js    → requireAuth + requireRole
 server/lib/catalog.js        → buildCatalog() y buildDataJs() (genera /data.js desde DB)
-server/lib/catalog-extras.js → TESTIMONIALS, STATS, FAQS, TRADEIN_PRICES (aún hardcoded)
+server/lib/catalog-extras.js → TESTIMONIALS, STATS, FAQS (hardcoded) y el default de fábrica de TRADEIN_PRICES (los precios vivos viven en `settings`, admin → Recompra)
 server/lib/settings.js       → get/set de la tabla `settings` (config editable del admin: comisión medio de pago, emails)
 server/lib/resend.js         → Cliente HTTP de Resend (sin SDK). Dry-run si no hay API key
 server/lib/mailer.js         → ÚNICA puerta de salida de emails: settings → exclusiones → idempotencia → render → envío
@@ -209,6 +209,8 @@ Prices come from real client posters on Instagram (`@iphoneup.cl`) — they are 
 
 A two-level object `{ "iPhone Model Name": { "64GB": 80000, "128GB": 90000 } }`. Only the storages with a price for that model are shown in the UI; if a model has no price, it shouldn't be in the dropdown. The displayed price is the **maximum** the store pays, assuming perfect condition + box + accessories — this caveat is part of the UX, not a fine-print disclaimer.
 
+The live values come from `settings.tradein_prices` (seeded on first boot from `catalog-extras.js`, then edited in admin → **Recompra**). `/data.js` publishes them. An empty saved object means “no quote”: the home asks to cotizar en tienda instead of showing a “hasta”.
+
 ### Specs (`window.IPHONE_SPECS`)
 
 Keyed by line `id` (11..17). Has a `proExtras` sub-object that overrides specific fields (chip, display, cameras, etc.) for Pro / Pro Max / Mini / Plus variants. Always read via `window.getSpecsFor(lineId, variantName)` — it merges line base + variant overrides automatically.
@@ -340,9 +342,10 @@ The store map is an `<iframe>` of OpenStreetMap (no API key, no tracking) tinted
 4. Stock — pivote capacidad × color por modelo
 5. Cupones — cards tipo ticket, CRUD completo (crear y editar usan el mismo formulario)
 6. Órdenes — búsqueda + filtros (pago/envío/canal/fechas) + paginación server-side, export CSV, alta manual, y drawer con tabs Detalle / Preparación / Historial
-7. Settings — tabs Usuarios / Audit log / Sistema / Emails. En **Emails → Configuración** hay un botón de prueba **por cada template** (`POST /api/admin/emails/test` con `{template}`): usa los fixtures de `server/lib/email-fixtures.js`, marca el asunto con `[PRUEBA]`, no toca órdenes/carritos/stock y por default va al correo del admin logueado. El aviso interno se prueba contra ese destinatario, así que funciona aunque `internalTo` esté vacío. La tab **Sistema** incluye la **Comisión medio de pago** (switch on/off + % editable → `PATCH /api/admin/settings/payment-fee`) y los **precios de recompra** (trade-in editable como JSON).
+7. Recompra — precio máximo (“hasta”) de Vende tu iPhone, por modelo y capacidad. Solo admin. Enteros en CLP con formato $1.234.567. `PATCH /api/admin/settings/tradein`.
+8. Settings — tabs Usuarios / Audit log / Sistema / Emails. En **Emails → Configuración** hay un botón de prueba **por cada template** (`POST /api/admin/emails/test` con `{template}`): usa los fixtures de `server/lib/email-fixtures.js`, marca el asunto con `[PRUEBA]`, no toca órdenes/carritos/stock y por default va al correo del admin logueado. El aviso interno se prueba contra ese destinatario, así que funciona aunque `internalTo` esté vacío. La tab **Sistema** incluye la **Comisión medio de pago** (switch on/off + % editable → `PATCH /api/admin/settings/payment-fee`).
 
-**Atajos**: `⌘K` command palette (navega, crea, exporta y abre productos/órdenes por nombre), `G+P/O/S/C/D/U` navegación, `Esc` cerrar drawer/palette.
+**Atajos**: `⌘K` command palette (navega, crea, exporta y abre productos/órdenes por nombre), `G+P/O/S/C/D/U/V` navegación (`V` = Recompra), `Esc` cerrar drawer/palette.
 
 **Badges del sidebar**: `navBadge(id)` en `admin.js` pinta un contador sobre Órdenes (pagadas sin despachar) y Stock (variantes ≤2). Sale del `/api/admin/dashboard` que ya se carga; en 0 no se muestra nada.
 
