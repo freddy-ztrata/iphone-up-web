@@ -33,13 +33,10 @@ router.patch("/payment-fee", requireAdmin, (req, res) => {
 });
 
 // ----- Precios de recompra (trade-in) -----
-// GET → { prices, isDefault }. `isDefault` le dice al panel si todavía está
-// mostrando los valores de fábrica de catalog-extras o ya hay unos guardados.
+// GET → { prices, isDefault }. `isDefault` es true cuando lo guardado coincide
+// con catalog-extras (incluido el seed del primer boot). Escribir es solo admin.
 router.get("/tradein", (_req, res) => {
-  res.json({
-    prices: settings.getTradeinPrices(),
-    isDefault: settings.getRaw("tradein_prices") == null,
-  });
+  res.json(settings.getTradeinStatus());
 });
 
 // PATCH { prices: { "iPhone 14 Pro": { "128GB": 400000 } } } — reemplaza el set completo.

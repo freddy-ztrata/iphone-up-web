@@ -1,5 +1,6 @@
-// Contenido editorial que aún no está en DB.
-// Migrar a `settings` cuando el admin pueda editarlos.
+// TESTIMONIALS, STATS y FAQS siguen en código (texto editorial).
+// TRADEIN_PRICES es el default de fábrica de "Vende tu iPhone".
+// El sitio público lee los precios vivos desde settings (admin → Recompra).
 
 module.exports = {
   TESTIMONIALS: [

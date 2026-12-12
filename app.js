@@ -197,29 +197,76 @@ function renderCart() {
 }
 
 // ---------- Trade-in ----------
-const TRADEIN_MODELS = Object.keys(window.TRADEIN_PRICES);
+// Precios vivos: window.TRADEIN_PRICES llega en /data.js desde settings
+// (admin → Recompra). Si un modelo o capacidad no tiene entero positivo,
+// no se ofrece: el cotizador no inventa un "hasta".
+function tradeinTable() {
+  const src = window.TRADEIN_PRICES;
+  if (!src || typeof src !== "object" || Array.isArray(src)) return {};
+  const out = {};
+  for (const [model, caps] of Object.entries(src)) {
+    const name = String(model || "").trim();
+    if (!name || !caps || typeof caps !== "object" || Array.isArray(caps)) continue;
+    const entry = {};
+    for (const [cap, price] of Object.entries(caps)) {
+      const label = String(cap || "").trim();
+      const n = Number(price);
+      if (label && Number.isInteger(n) && n > 0) entry[label] = n;
+    }
+    if (Object.keys(entry).length) out[name] = entry;
+  }
+  return out;
+}
+
+function tradeModels() {
+  return Object.keys(tradeinTable());
+}
 
 function tradeStorages() {
-  return Object.keys(window.TRADEIN_PRICES[state.tradeModel] || {});
+  return Object.keys(tradeinTable()[state.tradeModel] || {});
 }
 
 function tradeEstimate() {
-  const m = window.TRADEIN_PRICES[state.tradeModel];
+  const m = tradeinTable()[state.tradeModel];
   if (!m) return null;
-  return m[state.tradeStorage] ?? null;
+  const n = m[state.tradeStorage];
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 function renderTrade() {
   const root = $("#trade-step");
+  if (!root) return;
   root.innerHTML = "";
 
-  // progress: 2 pasos
+  const models = tradeModels();
   const prog = $("#trade-progress");
-  prog.innerHTML = "";
-  for (let i = 0; i < 2; i++) {
-    prog.appendChild(el("div", { class: "trade-bar" + (i <= state.tradeStep ? " on" : "") }));
+  const stepLabel = $("#trade-step-label");
+  const back = $("#trade-back");
+  const next = $("#trade-next");
+
+  if (!models.length) {
+    if (prog) prog.innerHTML = "";
+    if (stepLabel) stepLabel.textContent = "Cotización en tienda";
+    root.appendChild(el("h3", { class: "trade-h" }, "Te cotizamos en tienda"));
+    root.appendChild(el("p", { class: "trade-hint" }, "Ahora no hay un precio estimado publicado. Escríbenos y te decimos hasta cuánto pagamos por tu iPhone."));
+    if (back) back.style.visibility = "hidden";
+    if (next) next.textContent = "ESCRIBIR POR WHATSAPP";
+    return;
   }
-  $("#trade-step-label").textContent = `Paso ${state.tradeStep + 1} de 2`;
+
+  if (!models.includes(state.tradeModel)) {
+    state.tradeModel = models[0];
+    state.tradeStorage = tradeStorages()[0] || "";
+  }
+
+  // progress: 2 pasos
+  if (prog) {
+    prog.innerHTML = "";
+    for (let i = 0; i < 2; i++) {
+      prog.appendChild(el("div", { class: "trade-bar" + (i <= state.tradeStep ? " on" : "") }));
+    }
+  }
+  if (stepLabel) stepLabel.textContent = `Paso ${state.tradeStep + 1} de 2`;
 
   if (state.tradeStep === 0) {
     root.appendChild(el("h3", { class: "trade-h" }, "¿Qué iPhone tienes?"));
@@ -232,7 +279,7 @@ function renderTrade() {
         if (!avail.includes(state.tradeStorage)) state.tradeStorage = avail[0];
       },
     });
-    TRADEIN_MODELS.forEach(m => {
+    models.forEach(m => {
       const o = el("option", { value: m }, m);
       if (m === state.tradeModel) o.selected = true;
       sel.appendChild(o);
@@ -243,33 +290,44 @@ function renderTrade() {
     // Step 2: storage + result on the same view
     root.appendChild(el("h3", { class: "trade-h" }, "Capacidad"));
     const avail = tradeStorages();
-    if (!avail.includes(state.tradeStorage)) state.tradeStorage = avail[0];
-    const sg = el("div", { class: "trade-grid-storages" });
-    avail.forEach(s => {
-      sg.appendChild(el("button", {
-        class: "trade-pill" + (state.tradeStorage === s ? " active" : ""),
-        onclick: () => { state.tradeStorage = s; renderTrade(); },
-      }, s));
-    });
-    root.appendChild(sg);
+    if (!avail.length) {
+      root.appendChild(el("p", { class: "trade-hint" }, "Este modelo no tiene un precio publicado. Te lo cotizamos en tienda."));
+    } else {
+      if (!avail.includes(state.tradeStorage)) state.tradeStorage = avail[0];
+      const sg = el("div", { class: "trade-grid-storages" });
+      avail.forEach(s => {
+        sg.appendChild(el("button", {
+          class: "trade-pill" + (state.tradeStorage === s ? " active" : ""),
+          onclick: () => { state.tradeStorage = s; renderTrade(); },
+        }, s));
+      });
+      root.appendChild(sg);
+    }
 
     const value = tradeEstimate();
     const wrap = el("div", { class: "trade-result" });
-    wrap.appendChild(el("div", { class: "trade-result-label" }, "Te pagamos hasta"));
-    wrap.appendChild(el("div", { class: "trade-result-value" }, value != null ? fmtCLP(value) : "—"));
-    wrap.appendChild(el("div", { class: "trade-result-meta" }, `${state.tradeModel} · ${state.tradeStorage}`));
+    if (value != null) {
+      wrap.appendChild(el("div", { class: "trade-result-label" }, "Te pagamos hasta"));
+      wrap.appendChild(el("div", { class: "trade-result-value" }, fmtCLP(value)));
+    } else {
+      wrap.appendChild(el("div", { class: "trade-result-label" }, "Cotización en tienda"));
+      wrap.appendChild(el("div", { class: "trade-result-value" }, "A confirmar"));
+    }
+    wrap.appendChild(el("div", { class: "trade-result-meta" }, `${state.tradeModel}${state.tradeStorage ? " · " + state.tradeStorage : ""}`));
     wrap.appendChild(el("div", { class: "trade-result-condition" }, [
       el("span", { class: "trc-icon" }, "✦"),
-      el("span", {}, [
-        el("strong", {}, "Precio máximo"),
-        " — equipo en perfecto estado, con caja y accesorios originales. El valor final se confirma en tienda tras revisión técnica.",
-      ]),
+      el("span", {}, value != null
+        ? [
+            el("strong", {}, "Precio máximo"),
+            " — equipo en perfecto estado, con caja y accesorios originales. El valor final se confirma en tienda tras revisión técnica.",
+          ]
+        : "El valor final se confirma en tienda tras revisión técnica."),
     ]));
     root.appendChild(wrap);
   }
 
-  $("#trade-back").style.visibility = state.tradeStep > 0 ? "visible" : "hidden";
-  $("#trade-next").textContent = state.tradeStep === 1 ? "AGENDAR EVALUACIÓN" : "CONTINUAR →";
+  if (back) back.style.visibility = state.tradeStep > 0 ? "visible" : "hidden";
+  if (next) next.textContent = state.tradeStep === 1 ? "AGENDAR EVALUACIÓN" : "CONTINUAR →";
 }
 
 // ---------- FAQ ----------
@@ -344,12 +402,16 @@ function bindCart() {
 function bindTrade() {
   $("#trade-back").addEventListener("click", () => { state.tradeStep = Math.max(0, state.tradeStep - 1); renderTrade(); });
   $("#trade-next").addEventListener("click", () => {
-    if (state.tradeStep === 1) {
-      // Final step CTA: send to WhatsApp with the model + storage prefilled
+    const models = tradeModels();
+    if (!models.length || state.tradeStep === 1) {
+      // Sin precio publicado no inventamos un "hasta": el mensaje igual agenda.
       const value = tradeEstimate();
-      const msg = `Hola, quiero vender mi ${state.tradeModel} ${state.tradeStorage}` +
-                  (value ? ` (estimado hasta ${fmtCLP(value)})` : "") +
-                  ". ¿Cuándo puedo agendar la evaluación?";
+      const known = models.includes(state.tradeModel);
+      const msg = known
+        ? `Hola, quiero vender mi ${state.tradeModel} ${state.tradeStorage}` +
+          (value ? ` (estimado hasta ${fmtCLP(value)})` : "") +
+          ". ¿Cuándo puedo agendar la evaluación?"
+        : "Hola, quiero vender mi iPhone. ¿Hasta cuánto pagan y cuándo puedo agendar la evaluación?";
       if (window.iPhoneUpPixel) window.iPhoneUpPixel.contact();
       window.open(`https://wa.me/56983265824?text=${encodeURIComponent(msg)}`, "_blank");
       return;

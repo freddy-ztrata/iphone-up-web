@@ -41,50 +41,183 @@ function setPaymentFee({ rate, enabled } = {}) {
 }
 
 // ----- Precios de recompra (trade-in) -----
-// Antes vivían hardcodeados en catalog-extras.js. Ahora la fuente de verdad es
-// esta key; catalog-extras queda como DEFAULT de fábrica para instalaciones que
-// nunca los editaron (y como red de seguridad si el JSON guardado se corrompe).
+// Shape público: { "iPhone 14 Pro": { "128GB": 400000, "256GB": 420000 } }.
+// Es la misma granularidad del cotizador del home (modelo → capacidad → hasta).
+//
+// La fuente de verdad es esta key. catalog-extras.TRADEIN_PRICES queda como
+// default de fábrica: se siembra al primer boot si nadie guardó nada, y es la
+// red de seguridad si el JSON guardado se corrompe. Un objeto vacío guardado
+// es distinto de "nunca se tocó": significa que no hay cotizaciones publicadas.
 const TRADEIN_KEY = "tradein_prices";
+const TRADEIN_MAX_PRICE = 50000000; // CLP. Tope anti-typo, muy por encima de cualquier recompra real.
+const TRADEIN_MAX_MODELS = 80;
+const TRADEIN_MAX_CAPS = 8;
+const CAP_RE = /^(\d{1,4})\s*(GB|TB)$/i;
+const MODEL_RE = /^[\p{L}\p{N}][\p{L}\p{N} .+\-()/]{0,79}$/u;
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-// Shape: { "iPhone 14 Pro": { "128GB": 400000, "256GB": 420000 }, ... }
-// Se valida al guardar para que el frontend nunca reciba algo que rompa el
-// <select> de "vende tu iPhone".
-function normalizeTradein(raw) {
+function canonicalCap(raw) {
+  const m = String(raw ?? "").trim().match(CAP_RE);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isInteger(n) || n <= 0) return null;
+  return `${n}${m[2].toUpperCase()}`;
+}
+
+function capRank(label) {
+  const m = String(label).match(/^(\d+)(GB|TB)$/i);
+  if (!m) return Number.MAX_SAFE_INTEGER;
+  const n = Number(m[1]);
+  return m[2].toUpperCase() === "TB" ? n * 1024 : n;
+}
+
+function factoryTradein() {
+  // Copia: nadie que lea los precios debería poder mutar el default del módulo.
+  return relaxTradein(require("./catalog-extras").TRADEIN_PRICES) || {};
+}
+
+// Lectura tolerante. Descarta precios rotos en vez de tirar el cotizador.
+// Devuelve null si no quedó ninguna cotización usable (el caller decide si
+// eso es "vacío a propósito" o "JSON corrupto").
+function relaxTradein(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const out = {};
   for (const [model, caps] of Object.entries(raw)) {
     const name = String(model).trim();
-    if (!name || !caps || typeof caps !== "object" || Array.isArray(caps)) continue;
+    if (!name || RESERVED_KEYS.has(name)) continue;
+    if (!caps || typeof caps !== "object" || Array.isArray(caps)) continue;
     const entry = {};
     for (const [cap, price] of Object.entries(caps)) {
-      const label = String(cap).trim();
-      const value = Math.round(Number(price));
-      // Un precio 0 o negativo significaría "pagamos nada": se descarta la
-      // capacidad en vez de mostrarla, igual que si no estuviera cotizada.
-      if (label && Number.isFinite(value) && value > 0) entry[label] = value;
+      if (RESERVED_KEYS.has(cap)) continue;
+      const label = canonicalCap(cap) || String(cap).trim();
+      if (!label || RESERVED_KEYS.has(label)) continue;
+      const n = typeof price === "number"
+        ? price
+        : (typeof price === "string" && /^\d+$/.test(price.trim()) ? Number(price.trim()) : NaN);
+      if (!Number.isInteger(n) || n <= 0 || n > TRADEIN_MAX_PRICE) continue;
+      entry[canonicalCap(cap) || label] = n;
     }
     if (Object.keys(entry).length) out[name] = entry;
   }
   return Object.keys(out).length ? out : null;
 }
 
-function getTradeinPrices() {
-  const raw = getRaw(TRADEIN_KEY);
-  if (raw) {
-    try {
-      const parsed = normalizeTradein(JSON.parse(raw));
-      if (parsed) return parsed;
-      console.warn("[settings] tradein_prices guardado no es válido — usando defaults");
-    } catch (err) {
-      console.warn("[settings] tradein_prices no parsea:", err.message);
-    }
+function stableTradein(prices) {
+  const out = {};
+  const models = Object.keys(prices || {}).sort((a, b) => a.localeCompare(b));
+  for (const model of models) {
+    const sorted = {};
+    const caps = Object.keys(prices[model] || {}).sort((a, b) => capRank(a) - capRank(b) || a.localeCompare(b));
+    for (const cap of caps) sorted[cap] = prices[model][cap];
+    out[model] = sorted;
   }
-  return require("./catalog-extras").TRADEIN_PRICES;
+  return JSON.stringify(out);
+}
+
+function tradeinMatchesFactory(prices) {
+  return stableTradein(prices) === stableTradein(factoryTradein());
+}
+
+// Escritura estricta. Un precio mal tipeado tiene que volver como 400, no
+// desaparecer en silencio. Entero positivo en CLP, sin puntos ni decimales:
+// el formato $1.234.567 lo arma el panel antes de mandar el número.
+function parseTradeinStrict(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error('Formato inválido: se espera { "iPhone 14 Pro": { "128GB": 400000 } }');
+  }
+  const models = Object.entries(value);
+  if (models.length > TRADEIN_MAX_MODELS) {
+    throw new Error(`Máximo ${TRADEIN_MAX_MODELS} modelos.`);
+  }
+  const out = {};
+  const seen = new Set();
+  for (const [model, caps] of models) {
+    const name = String(model).trim();
+    if (!name) throw new Error("Hay un modelo sin nombre.");
+    if (RESERVED_KEYS.has(name) || !MODEL_RE.test(name)) {
+      throw new Error(`Nombre de modelo inválido: "${name.slice(0, 40)}"`);
+    }
+    const key = name.toLowerCase();
+    if (seen.has(key)) throw new Error(`Modelo duplicado: ${name}`);
+    seen.add(key);
+    if (!caps || typeof caps !== "object" || Array.isArray(caps)) {
+      throw new Error(`Capacidades inválidas en ${name}.`);
+    }
+    const capEntries = Object.entries(caps);
+    if (!capEntries.length) throw new Error(`${name} no tiene capacidades con precio.`);
+    if (capEntries.length > TRADEIN_MAX_CAPS) {
+      throw new Error(`${name} tiene demasiadas capacidades (máximo ${TRADEIN_MAX_CAPS}).`);
+    }
+    const entry = {};
+    const seenCap = new Set();
+    for (const [cap, price] of capEntries) {
+      const label = canonicalCap(cap);
+      if (!label) {
+        throw new Error(`Capacidad inválida en ${name}: "${String(cap).slice(0, 20)}". Usa 64GB, 128GB, 256GB, 512GB o 1TB.`);
+      }
+      if (seenCap.has(label)) throw new Error(`Capacidad duplicada en ${name}: ${label}`);
+      seenCap.add(label);
+      const n = parseTradeinPrice(price, name, label);
+      entry[label] = n;
+    }
+    const ordered = {};
+    for (const label of Object.keys(entry).sort((a, b) => capRank(a) - capRank(b))) ordered[label] = entry[label];
+    out[name] = ordered;
+  }
+  return out;
+}
+
+function parseTradeinPrice(price, name, label) {
+  const where = `${name} ${label}`;
+  if (typeof price === "string" && /[^\d]/.test(price.trim())) {
+    throw new Error(`El precio de ${where} tiene que ser un entero en pesos, sin puntos ni signo $ (ej. 400000).`);
+  }
+  if (typeof price === "number" && !Number.isInteger(price)) {
+    throw new Error(`El precio de ${where} tiene que ser un entero en pesos, sin decimales.`);
+  }
+  const n = typeof price === "number"
+    ? price
+    : (typeof price === "string" && /^[1-9]\d*$/.test(price.trim()) ? Number(price.trim()) : NaN);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new Error(`El precio de ${where} tiene que ser un entero positivo en pesos.`);
+  }
+  if (n > TRADEIN_MAX_PRICE) {
+    throw new Error(`El precio de ${where} supera el máximo de $50.000.000.`);
+  }
+  return n;
+}
+
+function readStoredTradein() {
+  const raw = getRaw(TRADEIN_KEY);
+  if (raw == null) return { present: false, prices: null, corrupt: false };
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.keys(parsed).length === 0) {
+      return { present: true, prices: {}, corrupt: false };
+    }
+    const clean = relaxTradein(parsed);
+    if (!clean) return { present: true, prices: null, corrupt: true };
+    return { present: true, prices: clean, corrupt: false };
+  } catch (err) {
+    console.warn("[settings] tradein_prices no parsea:", err.message);
+    return { present: true, prices: null, corrupt: true };
+  }
+}
+
+function getTradeinPrices() {
+  const stored = readStoredTradein();
+  if (stored.present && !stored.corrupt) return stored.prices;
+  if (stored.corrupt) console.warn("[settings] tradein_prices guardado no es válido — usando defaults");
+  return factoryTradein();
+}
+
+function getTradeinStatus() {
+  const prices = getTradeinPrices();
+  return { prices, isDefault: tradeinMatchesFactory(prices) };
 }
 
 function setTradeinPrices(value) {
-  const clean = normalizeTradein(value);
-  if (!clean) throw new Error("Formato inválido: { \"iPhone X\": { \"128GB\": 100000 } } con precios > 0");
+  const clean = parseTradeinStrict(value);
   setRaw(TRADEIN_KEY, JSON.stringify(clean));
   return clean;
 }
@@ -93,6 +226,16 @@ function setTradeinPrices(value) {
 function resetTradeinPrices() {
   db.prepare("DELETE FROM settings WHERE key = ?").run(TRADEIN_KEY);
   return getTradeinPrices();
+}
+
+// Siembra los precios de fábrica la primera vez. No pisa un guardado existente,
+// aunque esté vacío: vacío es una decisión del equipo, no una DB sin migrar.
+function seedTradeinPricesIfNeeded() {
+  if (getRaw(TRADEIN_KEY) != null) return false;
+  const clean = parseTradeinStrict(require("./catalog-extras").TRADEIN_PRICES);
+  setRaw(TRADEIN_KEY, JSON.stringify(clean));
+  console.log(`[settings] tradein_prices sembrados (${Object.keys(clean).length} modelos)`);
+  return true;
 }
 
 // ----- Emails + carritos abandonados -----
@@ -292,7 +435,7 @@ function setEmailConfig(patch = {}) {
 module.exports = {
   getRaw, setRaw,
   getPaymentFee, setPaymentFee,
-  getTradeinPrices, setTradeinPrices, resetTradeinPrices,
+  getTradeinPrices, getTradeinStatus, setTradeinPrices, resetTradeinPrices, seedTradeinPricesIfNeeded,
   getEmailConfig, setEmailConfig, isEmail, parseEmailList, EMAIL_DEFAULTS,
   INTERNAL_TO_MAX,
 };

@@ -660,6 +660,94 @@
         </div>
       </section>
 
+      <!-- RECOMPRA -->
+      <section x-show="view === 'recompra'">
+        <header class="ac-page-head">
+          <div>
+            <h1 class="ac-page-title">Recompra</h1>
+            <p class="ac-page-sub">
+              Precio máximo (“hasta”) de cada iPhone que alguien quiere vender.
+              <span x-show="tradein.isDefault" class="ac-role-pill">valores de fábrica</span>
+              <span x-show="tradein.dirty" class="ac-role-pill">sin guardar</span>
+            </p>
+          </div>
+          <div class="ac-page-actions">
+            <button class="ac-btn-ghost" @click="resetTradein()" x-show="!tradein.isDefault" :disabled="tradein.saving">Volver a fábrica</button>
+            <button class="ac-btn-primary" @click="saveTradein()" :disabled="tradein.saving || tradein.loading"
+                    x-text="tradein.saving ? 'Guardando…' : 'Guardar precios'"></button>
+          </div>
+        </header>
+
+        <p class="ac-page-sub ac-tradein-lead">
+          Misma lista que en el home: modelo y capacidad. El monto es en pesos, sin decimales
+          (por ejemplo $1.234.567). Para que una capacidad deje de mostrar el “hasta”, quítala.
+        </p>
+
+        <div class="ac-filters">
+          <input class="ac-filter-search" type="search" placeholder="Buscar modelo o capacidad…" x-model="tradein.filter" />
+          <button class="ac-btn-ghost" @click="addTradeModel()">+ Modelo</button>
+        </div>
+        <p class="ac-edit-hint" x-show="tradein.filter.trim()">La búsqueda solo filtra la lista. Guardar publica todos los modelos.</p>
+
+        <p class="ac-empty" x-show="tradein.loading">Cargando precios…</p>
+        <p class="ac-error" x-show="tradein.error && !tradein.loading" x-text="tradein.error"></p>
+
+        <div class="ac-tradein" x-show="!tradein.loading">
+          <template x-for="model in tradeinVisible()" :key="model.id">
+            <article class="ac-tradein-card">
+              <div class="ac-tradein-top">
+                <label class="ac-field">
+                  <span>Modelo</span>
+                  <input type="text" x-model="model.name" @input="touchTradein()" maxlength="80" placeholder="iPhone 14 Pro" autocomplete="off" />
+                </label>
+                <button type="button" class="ac-icon-btn ac-icon-danger" @click="removeTradeModel(model)" title="Quitar modelo">✕</button>
+              </div>
+
+              <template x-for="cap in model.caps" :key="cap.id">
+                <div class="ac-tradein-cap-wrap">
+                  <div class="ac-tradein-cap">
+                    <label class="ac-field">
+                      <span>Capacidad</span>
+                      <input type="text" x-model="cap.label" @input="touchTradein()" placeholder="128GB" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <label class="ac-field">
+                      <span>Hasta</span>
+                      <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="$400.000"
+                             :value="cap.display" @input="onTradePriceInput(cap, $event)" />
+                    </label>
+                    <button type="button" class="ac-icon-btn" @click="removeTradeCap(model, cap)" title="Quitar capacidad">✕</button>
+                  </div>
+                  <p class="ac-tradein-error" x-show="cap.error" x-text="cap.error"></p>
+                </div>
+              </template>
+
+              <p class="ac-edit-hint" x-show="model.caps.length === 0">Sin capacidades: este modelo no aparece en el sitio.</p>
+              <p class="ac-tradein-error" x-show="model.error" x-text="model.error"></p>
+              <div class="ac-tradein-tools">
+                <button type="button" class="ac-btn-ghost ac-btn-sm" @click="addTradeCap(model)">+ Capacidad</button>
+              </div>
+            </article>
+          </template>
+
+          <p class="ac-empty" x-show="tradein.models.length === 0">No hay modelos. Agrega uno o vuelve a los precios de fábrica.</p>
+          <p class="ac-empty" x-show="tradein.models.length > 0 && tradeinVisible().length === 0">Ningún modelo coincide con la búsqueda.</p>
+        </div>
+
+        <div class="ac-setting-actions" x-show="!tradein.loading">
+          <button class="ac-btn-primary" @click="saveTradein()" :disabled="tradein.saving"
+                  x-text="tradein.saving ? 'Guardando…' : 'Guardar precios'"></button>
+          <button type="button" class="ac-btn-ghost" @click="toggleTradeinJson()"
+                  x-text="tradein.showJson ? 'Ocultar JSON' : 'Pegar JSON'"></button>
+        </div>
+        <div class="ac-tradein-json" x-show="tradein.showJson && !tradein.loading">
+          <textarea class="ac-json-editor" x-model="tradein.json" spellcheck="false"
+                    placeholder='{ "iPhone 14 Pro": { "128GB": 400000 } }'></textarea>
+          <p class="ac-edit-hint">Modelo → capacidad → precio entero en pesos, sin puntos. Aplicar carga el editor; no se publica hasta Guardar.</p>
+          <p class="ac-error" x-show="tradein.jsonError" x-text="tradein.jsonError"></p>
+          <button type="button" class="ac-btn-ghost" @click="applyTradeinJson()">Aplicar al editor</button>
+        </div>
+      </section>
+
       <!-- AUDIT LOG / USUARIOS -->
       <section x-show="view === 'settings'">
         <header class="ac-page-head">
@@ -1047,18 +1135,9 @@
           </div>
 
           <div class="ac-setting-card">
-            <h3 class="ac-an-card-title">Precios de recompra (vende tu iPhone)</h3>
-            <p class="ac-page-sub" style="margin:0 0 12px">
-              Lo máximo que la tienda paga por cada modelo/capacidad. Se publica en el home al guardar.
-              <span x-show="tradein.isDefault" class="ac-role-pill" style="margin-left:6px">valores de fábrica</span>
-            </p>
-            <textarea class="ac-json-editor" x-model="tradein.text" spellcheck="false"
-                      placeholder='{ "iPhone 14 Pro": { "128GB": 400000 } }'></textarea>
-            <p class="ac-edit-hint">Formato: modelo → capacidad → precio en pesos. Las capacidades con precio 0 se descartan.</p>
-            <div class="ac-setting-actions">
-              <button class="ac-btn-primary" @click="saveTradein()" :disabled="tradein.saving" x-text="tradein.saving ? 'Guardando…' : 'Guardar precios'"></button>
-              <button class="ac-btn-ghost" @click="resetTradein()" x-show="!tradein.isDefault">Volver a los de fábrica</button>
-            </div>
+            <h3 class="ac-an-card-title">Precios de recompra</h3>
+            <p class="ac-page-sub" style="margin:0 0 14px">El “hasta” de Vende tu iPhone se edita en Recompra, modelo por modelo.</p>
+            <button type="button" class="ac-btn-ghost" @click="goto('recompra')">Abrir recompra</button>
           </div>
 
           <!-- Estado del sistema. Antes esto era un volcado del JSON de

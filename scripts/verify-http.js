@@ -374,11 +374,15 @@ async function main() {
   // ==========================================================
   section("Admin: auth de las rutas nuevas");
   // ==========================================================
-  for (const p of ["/api/admin/carts", "/api/admin/emails/config", "/api/admin/emails/log", "/api/admin/emails/suppressions"]) {
+  for (const p of ["/api/admin/carts", "/api/admin/emails/config", "/api/admin/emails/log", "/api/admin/emails/suppressions", "/api/admin/settings/tradein"]) {
     await check(`GET ${p} sin sesión da 401`, async () => {
       assertEq((await req("GET", p)).status, 401);
     });
   }
+  await check("escribir recompra sin sesión da 401", async () => {
+    assertEq((await req("PATCH", "/api/admin/settings/tradein", { body: { prices: {} } })).status, 401);
+    assertEq((await req("POST", "/api/admin/settings/tradein/reset", { body: {} })).status, 401);
+  });
 
   await check("login del admin bootstrap", async () => {
     const res = await fetch(BASE + "/api/admin/auth/login", {
@@ -531,6 +535,101 @@ async function main() {
   });
 
   // ==========================================================
+  section("Recompra: precios hasta");
+  // ==========================================================
+  await check("el seed publica los precios de fábrica, sin cambiarlos", async () => {
+    const r = await req("GET", "/api/admin/settings/tradein", { auth: true });
+    assertEq(r.status, 200);
+    assertEq(r.json.isDefault, true, "el seed debería coincidir con fábrica");
+    assertEq(r.json.prices["iPhone 11"]["64GB"], 80000);
+    assertEq(r.json.prices["iPhone 13 Pro"]["256GB"], 310000);
+    assertEq(r.json.prices["iPhone 17 Pro Max"]["512GB"], 1020000);
+    assertEq(Object.keys(r.json.prices).length, 24, "faltan o sobran modelos");
+    const data = await req("GET", "/data.js");
+    assertEq(data.status, 200);
+    assert(data.text.includes('"iPhone 11"'), "data.js no trae la recompra");
+    assert(data.text.includes("80000"), "data.js no trae el precio sembrado");
+    assert(data.text.includes("1020000"));
+  });
+
+  await check("PATCH rechaza cero, decimales, formato con puntos y capacidad rara", async () => {
+    const cases = [
+      { "iPhone 11": { "64GB": 0 } },
+      { "iPhone 11": { "64GB": -80000 } },
+      { "iPhone 11": { "64GB": 80.5 } },
+      { "iPhone 11": { "64GB": "$80.000" } },
+      { "iPhone 11": { "64GB": "80.000" } },
+      { "iPhone 11": { "grande": 80000 } },
+    ];
+    for (const prices of cases) {
+      const r = await req("PATCH", "/api/admin/settings/tradein", { auth: true, body: { prices } });
+      assertEq(r.status, 400, "debería rechazar " + JSON.stringify(prices));
+    }
+    const still = await req("GET", "/api/admin/settings/tradein", { auth: true });
+    assertEq(still.json.prices["iPhone 11"]["64GB"], 80000, "un PATCH inválido no debe pisar lo guardado");
+    assertEq(Object.keys(still.json.prices).length, 24);
+  });
+
+  await check("PATCH de un precio se publica en /data.js y conserva el resto", async () => {
+    const before = await req("GET", "/api/admin/settings/tradein", { auth: true });
+    const prices = JSON.parse(JSON.stringify(before.json.prices));
+    prices["iPhone 11"]["64GB"] = 81000;
+    const saved = await req("PATCH", "/api/admin/settings/tradein", { auth: true, body: { prices } });
+    assertEq(saved.status, 200);
+    assertEq(saved.json.isDefault, false);
+    assertEq(saved.json.prices["iPhone 11"]["64GB"], 81000);
+    assertEq(saved.json.prices["iPhone 11"]["128GB"], 90000);
+    assertEq(saved.json.prices["iPhone 17 Pro Max"]["512GB"], 1020000);
+    const data = await req("GET", "/data.js");
+    assert(data.text.includes("81000"), "el home no recibió el precio nuevo");
+    assert(data.text.includes("1020000"), "se perdió otro modelo al guardar");
+    const audit = await req("GET", "/api/admin/audit-log?entity_type=settings", { auth: true });
+    const entries = audit.json.entries || audit.json;
+    assert(entries.some(e => e.entity_id === "tradein"), "el cambio no quedó en el audit log");
+  });
+
+  await check("un editor no puede cambiar la recompra", async () => {
+    const created = await req("POST", "/api/admin/users", {
+      auth: true,
+      body: { email: "editor-verify@iphoneup.cl", password: "editor-verify-pass", name: "Editor", role: "editor" },
+    });
+    assertEq(created.status, 201, created.json && created.json.error);
+    const adminCookie = cookie;
+    const res = await fetch(BASE + "/api/admin/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "editor-verify@iphoneup.cl", password: "editor-verify-pass" }),
+    });
+    assertEq(res.status, 200, "login del editor");
+    const setCookie = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get("set-cookie")];
+    cookie = setCookie.filter(Boolean).map(c => c.split(";")[0]).join("; ");
+    const denied = await req("PATCH", "/api/admin/settings/tradein", { auth: true, body: { prices: {} } });
+    assertEq(denied.status, 403);
+    const reset = await req("POST", "/api/admin/settings/tradein/reset", { auth: true, body: {} });
+    assertEq(reset.status, 403);
+    const read = await req("GET", "/api/admin/settings/tradein", { auth: true });
+    assertEq(read.status, 200, "leer sigue abierto a una sesión válida");
+    assertEq(read.json.prices["iPhone 11"]["64GB"], 81000, "el 403 no debe haber borrado el precio");
+    cookie = adminCookie;
+  });
+
+  await check("guardar vacío apaga el hasta, y reset vuelve a fábrica", async () => {
+    const empty = await req("PATCH", "/api/admin/settings/tradein", { auth: true, body: { prices: {} } });
+    assertEq(empty.status, 200);
+    assertEq(Object.keys(empty.json.prices).length, 0);
+    assertEq(empty.json.isDefault, false);
+    const blank = await req("GET", "/data.js");
+    assert(blank.text.includes("window.TRADEIN_PRICES = {}"), "el home seguiría mostrando precios viejos");
+    const reset = await req("POST", "/api/admin/settings/tradein/reset", { auth: true, body: {} });
+    assertEq(reset.status, 200);
+    assertEq(reset.json.isDefault, true);
+    assertEq(reset.json.prices["iPhone 11"]["64GB"], 80000);
+    const data = await req("GET", "/data.js");
+    assert(data.text.includes("80000"));
+    assert(!data.text.includes("81000"), "quedó el precio de prueba después del reset");
+  });
+
+  // ==========================================================
   section("Páginas y fallbacks");
   // ==========================================================
   await check("/checkout sirve el HTML del checkout con la leyenda de captura", async () => {
@@ -543,6 +642,8 @@ async function main() {
     const r = await req("GET", "/admin");
     assertEq(r.status, 200);
     assert(r.text.includes("adminApp()"), "no parece el HTML del admin");
+    assert(r.text.includes("view === 'recompra'"), "falta la sección de recompra");
+    assert(r.text.includes("Guardar precios"), "falta el botón de guardar recompra");
   });
   await check("una ruta /api desconocida sigue dando 404 JSON", async () => {
     const r = await req("GET", "/api/no-existe");
