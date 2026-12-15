@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8" />
+<!-- Sin esto, /admin/ y /admin/login resuelven admin.js y el CSS contra /admin/ y el panel no arranca. -->
+<base href="/" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <title>iPhone UP · Neon Console</title>
@@ -33,7 +35,7 @@
     <div class="ac-login-eyebrow">NEON CONSOLE</div>
     <h1>Bienvenido</h1>
     <p class="ac-login-sub">Ingresa para administrar tu tienda.</p>
-    <form @submit.prevent="login()" class="ac-login-form">
+    <form action="/admin" @submit.prevent="login()" class="ac-login-form">
       <label class="ac-field">
         <span>Email</span>
         <input type="email" x-model="loginForm.email" required autocomplete="username" autofocus />
@@ -386,7 +388,7 @@
                         <template x-for="cap in stockCaps(product)" :key="cap">
                           <td>
                             <template x-if="stockVariant(model, cap, color)">
-                              <button class="ac-stock-cell"
+                              <button type="button" class="ac-stock-cell"
                                       :class="{ low: stockVariant(model, cap, color).stock > 0 && stockVariant(model, cap, color).stock <= 2, zero: stockVariant(model, cap, color).stock === 0, off: !stockVariant(model, cap, color).is_active }"
                                       :title="stockVariant(model, cap, color).is_active ? '' : 'Variante inactiva (oculta en la web)'"
                                       @click="openStockModal(stockVariant(model, cap, color), model.name + ' ' + cap + (color ? ' · ' + color : ''))"
@@ -1905,7 +1907,7 @@
       <div class="ac-modal">
         <header class="ac-modal-head">
           <h2 x-text="stockModal.label"></h2>
-          <button class="ac-icon-btn" @click="stockModal = null">✕</button>
+          <button type="button" class="ac-icon-btn" @click="stockModal = null">✕</button>
         </header>
         <div class="ac-modal-body">
           <div class="ac-edit-grid">
@@ -1928,7 +1930,7 @@
             <input x-model="stockModal.note" placeholder="opcional" />
           </label>
 
-          <button class="ac-btn-ghost ac-btn-sm" @click="loadStockLog()" x-show="!stockModal.movements"
+          <button type="button" class="ac-btn-ghost ac-btn-sm" @click="loadStockLog()" x-show="!stockModal.movements"
                   x-text="stockModal.loadingLog ? 'Cargando…' : 'Ver movimientos'"></button>
 
           <template x-if="stockModal.movements">
@@ -1953,8 +1955,8 @@
           </template>
         </div>
         <footer class="ac-modal-foot">
-          <button class="ac-btn-ghost" @click="stockModal = null">Cancelar</button>
-          <button class="ac-btn-primary" @click="saveStockModal()" :disabled="stockModal.saving"
+          <button type="button" class="ac-btn-ghost" @click="stockModal = null">Cancelar</button>
+          <button type="button" class="ac-btn-primary" @click="saveStockModal()" :disabled="stockModal.saving"
                   x-text="stockModal.saving ? 'Guardando…' : 'Guardar stock'"></button>
         </footer>
       </div>
