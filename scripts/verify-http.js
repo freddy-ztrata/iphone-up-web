@@ -53,6 +53,16 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || "assert falló");
 function assertEq(a, b, msg) {
   if (a !== b) throw new Error(`${msg || "esperaba"} ${JSON.stringify(b)}, obtuve ${JSON.stringify(a)}`);
 }
+function firstVariant(products) {
+  for (const p of products || []) {
+    for (const m of p.models || []) {
+      for (const s of m.storages || []) {
+        if (s.variant_id != null) return s;
+      }
+    }
+  }
+  return null;
+}
 
 let cookie = "";
 async function req(method, url, { body, headers = {}, auth = false, raw = false } = {}) {
@@ -383,6 +393,14 @@ async function main() {
     assertEq((await req("PATCH", "/api/admin/settings/tradein", { body: { prices: {} } })).status, 401);
     assertEq((await req("POST", "/api/admin/settings/tradein/reset", { body: {} })).status, 401);
   });
+  await check("POST stock sin sesión da 401 y no abre la puerta", async () => {
+    const r = await req("POST", "/api/admin/products/variants/1/stock", {
+      body: { delta: 1, reason: "manual", note: "anon" },
+    });
+    assertEq(r.status, 401);
+    assertEq(r.json.error, "No autenticado");
+    assert((r.headers.get("cache-control") || "").includes("no-store"), "la 401 de admin no debe cachearse");
+  });
 
   await check("login del admin bootstrap", async () => {
     const res = await fetch(BASE + "/api/admin/auth/login", {
@@ -392,8 +410,41 @@ async function main() {
     });
     assertEq(res.status, 200, "status del login");
     const setCookie = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get("set-cookie")];
+    const raw = setCookie.filter(Boolean).join("; ");
+    assert(/Path=\//.test(raw), "la cookie de sesión no tiene Path=/");
+    assert(/SameSite=Lax/i.test(raw), "la cookie de sesión no es SameSite=Lax");
+    assert(/HttpOnly/i.test(raw), "la cookie de sesión no es HttpOnly");
     cookie = setCookie.filter(Boolean).map(c => c.split(";")[0]).join("; ");
     assert(cookie, "no vino la cookie de sesión");
+  });
+
+  await check("un admin autenticado puede guardar stock y el anónimo sigue en 401", async () => {
+    const list = await req("GET", "/api/admin/products", { auth: true });
+    assertEq(list.status, 200);
+    assert((list.headers.get("cache-control") || "").includes("no-store"), "el catálogo admin no debe cachearse");
+    const variant = firstVariant(list.json.products);
+    assert(variant, "no hay variantes para ajustar");
+    const before = Number(variant.stock) || 0;
+    const saved = await req("POST", "/api/admin/products/variants/" + variant.variant_id + "/stock", {
+      auth: true,
+      body: { delta: 3, reason: "manual", note: "verify-http" },
+    });
+    assertEq(saved.status, 200, saved.json && saved.json.error);
+    assertEq(saved.json.stock, before + 3);
+    const anon = await req("POST", "/api/admin/products/variants/" + variant.variant_id + "/stock", {
+      body: { delta: 9, reason: "manual" },
+    });
+    assertEq(anon.status, 401);
+    assertEq(anon.json.error, "No autenticado");
+    const again = await req("GET", "/api/admin/products", { auth: true });
+    let stockNow = null;
+    for (const p of again.json.products) {
+      for (const m of p.models || []) {
+        const hit = (m.storages || []).find(s => s.variant_id === variant.variant_id);
+        if (hit) stockNow = hit.stock;
+      }
+    }
+    assertEq(stockNow, before + 3, "el 401 anónimo movió el stock");
   });
 
   await check("GET /api/admin/emails/config devuelve config + proveedor", async () => {
@@ -610,6 +661,15 @@ async function main() {
     const read = await req("GET", "/api/admin/settings/tradein", { auth: true });
     assertEq(read.status, 200, "leer sigue abierto a una sesión válida");
     assertEq(read.json.prices["iPhone 11"]["64GB"], 81000, "el 403 no debe haber borrado el precio");
+    const catalog = await req("GET", "/api/admin/products", { auth: true });
+    const variant = firstVariant(catalog.json.products);
+    assert(variant, "el editor no pudo leer variantes");
+    const editorSave = await req("POST", "/api/admin/products/variants/" + variant.variant_id + "/stock", {
+      auth: true,
+      body: { delta: 1, reason: "adjust", note: "editor verify-http" },
+    });
+    assertEq(editorSave.status, 200, editorSave.json && editorSave.json.error);
+    assertEq(editorSave.json.stock, (Number(variant.stock) || 0) + 1, "el editor debería poder ajustar stock");
     cookie = adminCookie;
   });
 
@@ -644,6 +704,14 @@ async function main() {
     assert(r.text.includes("adminApp()"), "no parece el HTML del admin");
     assert(r.text.includes("view === 'recompra'"), "falta la sección de recompra");
     assert(r.text.includes("Guardar precios"), "falta el botón de guardar recompra");
+    assert(r.text.includes('<base href="/"'), "falta <base> para que /admin/ cargue JS y CSS");
+    assert(r.text.includes('type="button" class="ac-btn-primary" @click="saveStockModal()"'), "Guardar stock no debe ser un submit");
+  });
+  await check("/admin/ sirve el mismo panel", async () => {
+    const r = await req("GET", "/admin/");
+    assertEq(r.status, 200);
+    assert(r.text.includes("saveStockModal()"), "la barra final no sirve el admin");
+    assert(r.text.includes('<base href="/"'), "sin base, /admin/ pide /admin/admin.js");
   });
   await check("una ruta /api desconocida sigue dando 404 JSON", async () => {
     const r = await req("GET", "/api/no-existe");

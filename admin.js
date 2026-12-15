@@ -245,7 +245,7 @@ function adminApp() {
     // ----- Auth -----
     async fetchMe() {
       try {
-        const r = await fetch("/api/admin/auth/me", { credentials: "include" });
+        const r = await fetch("/api/admin/auth/me", { credentials: "include", cache: "no-store" });
         if (r.ok) {
           this.session = await r.json();
           this.loadDashboard();
@@ -261,6 +261,7 @@ function adminApp() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
+          cache: "no-store",
           body: JSON.stringify(this.loginForm),
         });
         const data = await r.json();
@@ -276,7 +277,7 @@ function adminApp() {
     },
 
     async logout() {
-      await fetch("/api/admin/auth/logout", { method: "POST", credentials: "include" });
+      await fetch("/api/admin/auth/logout", { method: "POST", credentials: "include", cache: "no-store" });
       this.session = null;
     },
 
@@ -332,6 +333,7 @@ function adminApp() {
       const opts = {
         method,
         credentials: "include",
+        cache: "no-store",
         headers: body ? { "Content-Type": "application/json" } : {},
       };
       if (body) opts.body = JSON.stringify(body);
@@ -1535,7 +1537,7 @@ function adminApp() {
         fd.append("owner_id", model.model_id);
         fd.append("position", String(model.gallery.length));
         try {
-          const r = await fetch("/api/admin/uploads/image", { method: "POST", credentials: "include", body: fd });
+          const r = await fetch("/api/admin/uploads/image", { method: "POST", credentials: "include", cache: "no-store", body: fd });
           const data = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(data.error || "Error al subir");
           model.gallery.push({ id: data.id, url: data.url, alt: data.alt || "", position: data.position });
@@ -1554,7 +1556,7 @@ function adminApp() {
       fd.append("owner_type", "product");
       fd.append("owner_id", product.id);
       try {
-        const r = await fetch("/api/admin/uploads/image", { method: "POST", credentials: "include", body: fd });
+        const r = await fetch("/api/admin/uploads/image", { method: "POST", credentials: "include", cache: "no-store", body: fd });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || "Error al subir");
         product.img = data.url; // en el borrador; se persiste al Guardar
