@@ -101,11 +101,10 @@ window.fmtCLP = (n) => "$" + n.toLocaleString("es-CL");
 
 // Precios "hasta" que paga iPhone UP por trade-in / parte de pago.
 // Asume equipo en perfecto estado, con caja, accesorios originales.
-// Estructura: { "Modelo": { "64GB": 80000, "128GB": 90000, ... } }
+// Estructura: { "Modelo": { "64GB": 140000, "128GB": 160000, ... } }
+// La serie 11 (iPhone 11, 11 Pro, 11 Pro Max) no se compra. El catálogo de
+// venta, más arriba, sí puede seguir listándola.
 window.TRADEIN_PRICES = {
-  "iPhone 11":         { "64GB": 80000,  "128GB": 90000 },
-  "iPhone 11 Pro":     { "64GB": 105000, "128GB": 110000 },
-  "iPhone 11 Pro Max": { "64GB": 130000, "128GB": 140000 },
   "iPhone 12 Mini":    { "64GB": 100000 },
   "iPhone 12":         { "64GB": 140000, "128GB": 160000 },
   "iPhone 12 Pro":     { "128GB": 200000, "256GB": 230000 },

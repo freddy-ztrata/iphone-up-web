@@ -588,51 +588,113 @@ async function main() {
   // ==========================================================
   section("Recompra: precios hasta");
   // ==========================================================
-  await check("el seed publica los precios de fábrica, sin cambiarlos", async () => {
+  await check("la migración 008 saca la serie 11 de un trade-in ya guardado", async () => {
+    const Database = require("better-sqlite3");
+    const sql = fs.readFileSync(path.join(__dirname, "../server/migrations/008_drop_iphone11_tradein.sql"), "utf8");
+    const db = new Database(":memory:");
+    db.exec(`CREATE TABLE settings (
+      key TEXT PRIMARY KEY,
+      value TEXT,
+      updated_by INTEGER,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`);
+    const before = {
+      "iPhone 11": { "64GB": 81000, "128GB": 91000 },
+      "iPhone 11 Pro": { "64GB": 105000, "128GB": 110000 },
+      "iPhone 11 Pro Max": { "64GB": 130000, "128GB": 140000 },
+      "iPhone 12": { "64GB": 141000, "128GB": 160000 },
+      "iPhone 13 Pro": { "256GB": 315000 },
+    };
+    db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('tradein_prices', ?, '2000-01-01 00:00:00')").run(JSON.stringify(before));
+    db.exec(sql);
+    const row = db.prepare("SELECT value, updated_at FROM settings WHERE key = 'tradein_prices'").get();
+    const after = JSON.parse(row.value);
+    assert(!Object.prototype.hasOwnProperty.call(after, "iPhone 11"), "quedó el iPhone 11");
+    assert(!Object.prototype.hasOwnProperty.call(after, "iPhone 11 Pro"), "quedó el iPhone 11 Pro");
+    assert(!Object.prototype.hasOwnProperty.call(after, "iPhone 11 Pro Max"), "quedó el iPhone 11 Pro Max");
+    assertEq(after["iPhone 12"]["64GB"], 141000, "no debe pisar un precio editado de otro modelo");
+    assertEq(after["iPhone 12"]["128GB"], 160000);
+    assertEq(after["iPhone 13 Pro"]["256GB"], 315000);
+    assert(row.updated_at !== "2000-01-01 00:00:00", "debería marcar la fila como actualizada");
+    const stamped = row.updated_at;
+    db.exec(sql);
+    const again = db.prepare("SELECT value, updated_at FROM settings WHERE key = 'tradein_prices'").get();
+    assertEq(again.value, row.value, "la segunda pasada no debe reescribir el JSON");
+    assertEq(again.updated_at, stamped, "la segunda pasada no debe tocar updated_at");
+    db.prepare("UPDATE settings SET value = ?, updated_at = '1999-01-01 00:00:00' WHERE key = 'tradein_prices'").run("{not json");
+    db.exec(sql);
+    const broken = db.prepare("SELECT value, updated_at FROM settings WHERE key = 'tradein_prices'").get();
+    assertEq(broken.value, "{not json", "un JSON inválido no se debe tocar");
+    assertEq(broken.updated_at, "1999-01-01 00:00:00");
+    db.close();
+  });
+
+  await check("el seed publica los precios de fábrica, sin la serie 11", async () => {
     const r = await req("GET", "/api/admin/settings/tradein", { auth: true });
     assertEq(r.status, 200);
     assertEq(r.json.isDefault, true, "el seed debería coincidir con fábrica");
-    assertEq(r.json.prices["iPhone 11"]["64GB"], 80000);
+    assert(!r.json.prices["iPhone 11"], "fábrica no debe ofrecer iPhone 11");
+    assert(!r.json.prices["iPhone 11 Pro"], "fábrica no debe ofrecer iPhone 11 Pro");
+    assert(!r.json.prices["iPhone 11 Pro Max"], "fábrica no debe ofrecer iPhone 11 Pro Max");
+    assertEq(r.json.prices["iPhone 12"]["64GB"], 140000);
+    assertEq(r.json.prices["iPhone 12"]["128GB"], 160000);
     assertEq(r.json.prices["iPhone 13 Pro"]["256GB"], 310000);
     assertEq(r.json.prices["iPhone 17 Pro Max"]["512GB"], 1020000);
-    assertEq(Object.keys(r.json.prices).length, 24, "faltan o sobran modelos");
+    assertEq(Object.keys(r.json.prices).length, 21, "faltan o sobran modelos");
     const data = await req("GET", "/data.js");
     assertEq(data.status, 200);
-    assert(data.text.includes('"iPhone 11"'), "data.js no trae la recompra");
-    assert(data.text.includes("80000"), "data.js no trae el precio sembrado");
-    assert(data.text.includes("1020000"));
+    const split = data.text.indexOf("window.TRADEIN_PRICES");
+    assert(split > 0, "data.js no publica TRADEIN_PRICES");
+    const trade = data.text.slice(split);
+    assert(!/"iPhone 11"\s*:/.test(trade), "la recompra sigue publicando la serie 11");
+    assert(trade.includes('"iPhone 12"'), "data.js no trae la recompra");
+    assert(trade.includes("140000"), "data.js no trae el precio sembrado");
+    assert(trade.includes("1020000"));
+    const products = await req("GET", "/api/admin/products", { auth: true });
+    assertEq(products.status, 200);
+    const sold = [];
+    for (const p of products.json.products || []) {
+      for (const m of p.models || []) sold.push(m.name);
+    }
+    assert(sold.includes("iPhone 11"), "el catálogo de venta no debe perder el iPhone 11");
+    assert(sold.includes("iPhone 11 Pro"), "el catálogo de venta no debe perder el iPhone 11 Pro");
+    assert(sold.includes("iPhone 11 Pro Max"), "el catálogo de venta no debe perder el iPhone 11 Pro Max");
   });
 
   await check("PATCH rechaza cero, decimales, formato con puntos y capacidad rara", async () => {
     const cases = [
-      { "iPhone 11": { "64GB": 0 } },
-      { "iPhone 11": { "64GB": -80000 } },
-      { "iPhone 11": { "64GB": 80.5 } },
-      { "iPhone 11": { "64GB": "$80.000" } },
-      { "iPhone 11": { "64GB": "80.000" } },
-      { "iPhone 11": { "grande": 80000 } },
+      { "iPhone 12": { "64GB": 0 } },
+      { "iPhone 12": { "64GB": -140000 } },
+      { "iPhone 12": { "64GB": 140.5 } },
+      { "iPhone 12": { "64GB": "$140.000" } },
+      { "iPhone 12": { "64GB": "140.000" } },
+      { "iPhone 12": { "grande": 140000 } },
     ];
     for (const prices of cases) {
       const r = await req("PATCH", "/api/admin/settings/tradein", { auth: true, body: { prices } });
       assertEq(r.status, 400, "debería rechazar " + JSON.stringify(prices));
     }
     const still = await req("GET", "/api/admin/settings/tradein", { auth: true });
-    assertEq(still.json.prices["iPhone 11"]["64GB"], 80000, "un PATCH inválido no debe pisar lo guardado");
-    assertEq(Object.keys(still.json.prices).length, 24);
+    assertEq(still.json.prices["iPhone 12"]["64GB"], 140000, "un PATCH inválido no debe pisar lo guardado");
+    assert(!still.json.prices["iPhone 11"], "un PATCH inválido no debe reintroducir el iPhone 11");
+    assertEq(Object.keys(still.json.prices).length, 21);
   });
 
   await check("PATCH de un precio se publica en /data.js y conserva el resto", async () => {
     const before = await req("GET", "/api/admin/settings/tradein", { auth: true });
     const prices = JSON.parse(JSON.stringify(before.json.prices));
-    prices["iPhone 11"]["64GB"] = 81000;
+    prices["iPhone 12"]["64GB"] = 141000;
     const saved = await req("PATCH", "/api/admin/settings/tradein", { auth: true, body: { prices } });
     assertEq(saved.status, 200);
     assertEq(saved.json.isDefault, false);
-    assertEq(saved.json.prices["iPhone 11"]["64GB"], 81000);
-    assertEq(saved.json.prices["iPhone 11"]["128GB"], 90000);
+    assertEq(saved.json.prices["iPhone 12"]["64GB"], 141000);
+    assertEq(saved.json.prices["iPhone 12"]["128GB"], 160000);
+    assert(!saved.json.prices["iPhone 11"]);
+    assert(!saved.json.prices["iPhone 11 Pro"]);
+    assert(!saved.json.prices["iPhone 11 Pro Max"]);
     assertEq(saved.json.prices["iPhone 17 Pro Max"]["512GB"], 1020000);
     const data = await req("GET", "/data.js");
-    assert(data.text.includes("81000"), "el home no recibió el precio nuevo");
+    assert(data.text.includes("141000"), "el home no recibió el precio nuevo");
     assert(data.text.includes("1020000"), "se perdió otro modelo al guardar");
     const audit = await req("GET", "/api/admin/audit-log?entity_type=settings", { auth: true });
     const entries = audit.json.entries || audit.json;
@@ -660,7 +722,7 @@ async function main() {
     assertEq(reset.status, 403);
     const read = await req("GET", "/api/admin/settings/tradein", { auth: true });
     assertEq(read.status, 200, "leer sigue abierto a una sesión válida");
-    assertEq(read.json.prices["iPhone 11"]["64GB"], 81000, "el 403 no debe haber borrado el precio");
+    assertEq(read.json.prices["iPhone 12"]["64GB"], 141000, "el 403 no debe haber borrado el precio");
     const catalog = await req("GET", "/api/admin/products", { auth: true });
     const variant = firstVariant(catalog.json.products);
     assert(variant, "el editor no pudo leer variantes");
@@ -683,10 +745,14 @@ async function main() {
     const reset = await req("POST", "/api/admin/settings/tradein/reset", { auth: true, body: {} });
     assertEq(reset.status, 200);
     assertEq(reset.json.isDefault, true);
-    assertEq(reset.json.prices["iPhone 11"]["64GB"], 80000);
+    assertEq(reset.json.prices["iPhone 12"]["64GB"], 140000);
+    assert(!reset.json.prices["iPhone 11"], "el reset no debe devolver el iPhone 11");
+    assert(!reset.json.prices["iPhone 11 Pro"], "el reset no debe devolver el iPhone 11 Pro");
+    assert(!reset.json.prices["iPhone 11 Pro Max"], "el reset no debe devolver el iPhone 11 Pro Max");
+    assertEq(Object.keys(reset.json.prices).length, 21);
     const data = await req("GET", "/data.js");
-    assert(data.text.includes("80000"));
-    assert(!data.text.includes("81000"), "quedó el precio de prueba después del reset");
+    assert(data.text.includes("140000"));
+    assert(!data.text.includes("141000"), "quedó el precio de prueba después del reset");
   });
 
   // ==========================================================

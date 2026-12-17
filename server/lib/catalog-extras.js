@@ -1,6 +1,8 @@
 // TESTIMONIALS, STATS y FAQS siguen en código (texto editorial).
 // TRADEIN_PRICES es el default de fábrica de "Vende tu iPhone".
 // El sitio público lee los precios vivos desde settings (admin → Recompra).
+// La serie 11 (iPhone 11, 11 Pro y 11 Pro Max) no se compra: no va en este
+// default. El catálogo de venta sigue ofreciéndola si hay stock.
 
 module.exports = {
   TESTIMONIALS: [
@@ -27,9 +29,6 @@ module.exports = {
   ],
 
   TRADEIN_PRICES: {
-    "iPhone 11":         { "64GB": 80000,  "128GB": 90000 },
-    "iPhone 11 Pro":     { "64GB": 105000, "128GB": 110000 },
-    "iPhone 11 Pro Max": { "64GB": 130000, "128GB": 140000 },
     "iPhone 12 Mini":    { "64GB": 100000 },
     "iPhone 12":         { "64GB": 140000, "128GB": 160000 },
     "iPhone 12 Pro":     { "128GB": 200000, "256GB": 230000 },
