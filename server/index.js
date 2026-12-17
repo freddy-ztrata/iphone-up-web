@@ -25,6 +25,8 @@ try { require("./lib/color-seed").seedColorsIfNeeded(); } catch (err) { console.
 
 // Precios "hasta" de recompra. Solo si la key no existe: no pisa lo que el
 // equipo ya editó en el admin. Los valores son los de catalog-extras, tal cual.
+// La serie 11 ya guardada en producción la saca la migración 008 al arrancar;
+// este seed no la vuelve a escribir.
 try { require("./lib/settings").seedTradeinPricesIfNeeded(); } catch (err) { console.error("[boot] trade-in seed failed:", err.message); }
 
 // Producto de prueba ($500, activo) para testear el flujo de compra. Idempotente (una vez).

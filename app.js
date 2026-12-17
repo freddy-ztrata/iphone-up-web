@@ -285,7 +285,7 @@ function renderTrade() {
       sel.appendChild(o);
     });
     root.appendChild(sel);
-    root.appendChild(el("p", { class: "trade-hint" }, "Compramos del 11 al 17 — todas las variantes."));
+    root.appendChild(el("p", { class: "trade-hint" }, "Compramos del 12 al 17 — todas las variantes."));
   } else {
     // Step 2: storage + result on the same view
     root.appendChild(el("h3", { class: "trade-h" }, "Capacidad"));
