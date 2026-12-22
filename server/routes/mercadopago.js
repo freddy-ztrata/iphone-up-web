@@ -18,14 +18,24 @@ const stockLib = require("../lib/stock");
 const couponsLib = require("../lib/coupons");
 const cartsLib = require("../lib/carts");
 const mailer = require("../lib/mailer");
-const { getPaymentFee } = require("../lib/settings");
+const { getPaymentFee, getMpCredentials } = require("../lib/settings");
 
 const router = express.Router();
 
+// Cache del cliente SDK, invalidado cuando cambia el access token (admin o env).
+// Así un cambio desde Ajustes aplica en el próximo request, sin reiniciar.
+let mpClientCache = { token: null, client: null };
+
 function mpClient() {
-  const token = process.env.MP_ACCESS_TOKEN;
+  const token = getMpCredentials().accessToken;
   if (!token) throw new Error("MP_ACCESS_TOKEN no configurado");
-  return new MercadoPagoConfig({ accessToken: token, options: { timeout: 8000 } });
+  if (mpClientCache.token !== token) {
+    mpClientCache = {
+      token,
+      client: new MercadoPagoConfig({ accessToken: token, options: { timeout: 8000 } }),
+    };
+  }
+  return mpClientCache.client;
 }
 
 function publicUrl() {
@@ -163,7 +173,7 @@ router.post("/preference", async (req, res) => {
       preferenceId: pref.id,
       initPoint: pref.init_point,
       sandboxInitPoint: pref.sandbox_init_point,
-      publicKey: process.env.MP_PUBLIC_KEY || null,
+      publicKey: getMpCredentials().publicKey || null,
     });
   } catch (err) {
     console.error("[mp] preference error:", err?.message || err);

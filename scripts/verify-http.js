@@ -13,13 +13,20 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
+const http = require("http");
 
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "iphoneup-http-"));
 const PORT = 8000 + Math.floor(Math.random() * 900);
+const MP_MOCK_PORT = 9100 + Math.floor(Math.random() * 80);
 const BASE = `http://127.0.0.1:${PORT}`;
 const ADMIN_EMAIL = "verify-admin@iphoneup.cl";
 const ADMIN_PASS = "verify-" + crypto.randomBytes(9).toString("hex");
 const WH_SECRET = "whsec_" + crypto.randomBytes(24).toString("base64");
+const MP_TOKEN = "APP_USR-VERIFYTOKEN0000000000001234";
+const MP_TOKEN_BAD = "APP_USR-VERIFYTOKEN0000000000000000";
+const MP_PUB = "APP_USR-verifypubkey000000005678";
+const MP_WH = "mp-webhook-secret-abcd";
+const MP_ENV_TOKEN = "APP_USR-ENVTOKEN0000000000009999";
 
 process.env.DATA_DIR = TMP_DIR;
 process.env.PORT = String(PORT);
@@ -28,10 +35,39 @@ process.env.RESEND_API_KEY = "";
 process.env.RESEND_WEBHOOK_SECRET = WH_SECRET;
 process.env.EMAIL_SCHEDULER_ENABLED = "false";
 process.env.SESSION_SECRET = crypto.randomBytes(24).toString("hex");
+process.env.SETTINGS_ENCRYPTION_KEY = crypto.randomBytes(24).toString("hex");
 process.env.ADMIN_BOOTSTRAP_EMAIL = ADMIN_EMAIL;
 process.env.ADMIN_BOOTSTRAP_PASSWORD = ADMIN_PASS;
 process.env.USE_DB_CATALOG = "true";
+process.env.MP_API_BASE = `http://127.0.0.1:${MP_MOCK_PORT}`;
 delete process.env.MP_ACCESS_TOKEN;
+delete process.env.MP_PUBLIC_KEY;
+delete process.env.MP_WEBHOOK_SECRET;
+
+let mpMock;
+function startMpMock() {
+  return new Promise((resolve, reject) => {
+    mpMock = http.createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/users/me") {
+        const auth = req.headers.authorization || "";
+        if (auth === "Bearer " + MP_TOKEN) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            id: 4242, nickname: "IPHONEUPTEST", email: "mp-verify@example.com", site_id: "MLC",
+          }));
+          return;
+        }
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ message: "invalid token" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    mpMock.listen(MP_MOCK_PORT, "127.0.0.1", () => resolve());
+    mpMock.on("error", reject);
+  });
+}
 
 // ---------------------------------------------------------------- harness
 let passed = 0;
@@ -109,6 +145,7 @@ function svixHeaders(bodyStr, { secret = WH_SECRET, ts = Math.floor(Date.now() /
 
 // ---------------------------------------------------------------- run
 async function main() {
+  await startMpMock();
   await waitForBoot();
   console.log(`\x1b[2m${BASE} · DATA_DIR ${TMP_DIR}\x1b[0m`);
 
@@ -384,7 +421,7 @@ async function main() {
   // ==========================================================
   section("Admin: auth de las rutas nuevas");
   // ==========================================================
-  for (const p of ["/api/admin/carts", "/api/admin/emails/config", "/api/admin/emails/log", "/api/admin/emails/suppressions", "/api/admin/settings/tradein"]) {
+  for (const p of ["/api/admin/carts", "/api/admin/emails/config", "/api/admin/emails/log", "/api/admin/emails/suppressions", "/api/admin/settings/tradein", "/api/admin/settings/mercadopago"]) {
     await check(`GET ${p} sin sesión da 401`, async () => {
       assertEq((await req("GET", p)).status, 401);
     });
@@ -392,6 +429,10 @@ async function main() {
   await check("escribir recompra sin sesión da 401", async () => {
     assertEq((await req("PATCH", "/api/admin/settings/tradein", { body: { prices: {} } })).status, 401);
     assertEq((await req("POST", "/api/admin/settings/tradein/reset", { body: {} })).status, 401);
+  });
+  await check("escribir Mercado Pago sin sesión da 401", async () => {
+    assertEq((await req("PATCH", "/api/admin/settings/mercadopago", { body: { accessToken: MP_TOKEN } })).status, 401);
+    assertEq((await req("DELETE", "/api/admin/settings/mercadopago")).status, 401);
   });
   await check("POST stock sin sesión da 401 y no abre la puerta", async () => {
     const r = await req("POST", "/api/admin/products/variants/1/stock", {
@@ -720,6 +761,10 @@ async function main() {
     assertEq(denied.status, 403);
     const reset = await req("POST", "/api/admin/settings/tradein/reset", { auth: true, body: {} });
     assertEq(reset.status, 403);
+    assertEq((await req("PATCH", "/api/admin/settings/mercadopago", { auth: true, body: { accessToken: MP_TOKEN } })).status, 403);
+    assertEq((await req("DELETE", "/api/admin/settings/mercadopago", { auth: true })).status, 403);
+    const mpRead = await req("GET", "/api/admin/settings/mercadopago", { auth: true });
+    assertEq(mpRead.status, 200, "leer Mercado Pago sigue abierto a una sesión válida");
     const read = await req("GET", "/api/admin/settings/tradein", { auth: true });
     assertEq(read.status, 200, "leer sigue abierto a una sesión válida");
     assertEq(read.json.prices["iPhone 12"]["64GB"], 141000, "el 403 no debe haber borrado el precio");
@@ -756,6 +801,147 @@ async function main() {
   });
 
   // ==========================================================
+  section("Mercado Pago: credenciales desde el admin");
+  // ==========================================================
+  await check("GET /settings/mercadopago no filtra secretos y parte en none", async () => {
+    const r = await req("GET", "/api/admin/settings/mercadopago", { auth: true });
+    assertEq(r.status, 200);
+    assertEq(r.json.source, "none");
+    assertEq(r.json.accessTokenConfigured, false);
+    assert(!("accessToken" in r.json), "el GET no debe devolver accessToken");
+    assert(!("publicKey" in r.json), "el GET no debe devolver publicKey");
+    assert(!("webhookSecret" in r.json), "el GET no debe devolver webhookSecret");
+    const health = await req("GET", "/api/health");
+    assertEq(health.json.env.mpConfigured, false);
+  });
+
+  await check("el fallback a env se ve en GET y en /api/health, sin filtrar el token", async () => {
+    process.env.MP_ACCESS_TOKEN = MP_ENV_TOKEN;
+    process.env.MP_PUBLIC_KEY = MP_PUB;
+    const r = await req("GET", "/api/admin/settings/mercadopago", { auth: true });
+    assertEq(r.status, 200);
+    assertEq(r.json.source, "env");
+    assertEq(r.json.accessTokenLast4, "9999");
+    assertEq(r.json.publicKeyLast4, "5678");
+    assert(!r.text.includes(MP_ENV_TOKEN), "el GET filtró el access token de env");
+    const health = await req("GET", "/api/health");
+    assertEq(health.json.env.mpConfigured, true);
+    assert(!health.text.includes(MP_ENV_TOKEN), "health filtró el access token");
+    delete process.env.MP_ACCESS_TOKEN;
+    delete process.env.MP_PUBLIC_KEY;
+  });
+
+  await check("PATCH rechaza TEST- y un token que Mercado Pago no acepta", async () => {
+    const testTok = await req("PATCH", "/api/admin/settings/mercadopago", {
+      auth: true, body: { accessToken: "TEST-verify-token-0001", publicKey: "TEST-verify-pub-0001" },
+    });
+    assertEq(testTok.status, 400, "TEST- sin allowTest debería fallar");
+    const bad = await req("PATCH", "/api/admin/settings/mercadopago", {
+      auth: true, body: { accessToken: MP_TOKEN_BAD, publicKey: MP_PUB, webhookSecret: MP_WH },
+    });
+    assertEq(bad.status, 400, "un token rechazado por MP no se guarda");
+    const still = await req("GET", "/api/admin/settings/mercadopago", { auth: true });
+    assertEq(still.json.source, "none");
+  });
+
+  await check("PATCH valida contra MP, guarda cifrado y el GET solo muestra last4", async () => {
+    const saved = await req("PATCH", "/api/admin/settings/mercadopago", {
+      auth: true,
+      body: { accessToken: MP_TOKEN, publicKey: MP_PUB, webhookSecret: MP_WH },
+    });
+    assertEq(saved.status, 200, saved.json && saved.json.error);
+    assertEq(saved.json.source, "admin");
+    assertEq(saved.json.accessTokenLast4, "1234");
+    assertEq(saved.json.publicKeyLast4, "5678");
+    assertEq(saved.json.webhookSecretConfigured, true);
+    assertEq(saved.json.accountNickname, "IPHONEUPTEST");
+    assertEq(saved.json.accountSiteId, "MLC");
+    assertEq(saved.json.account && saved.json.account.email, "mp-verify@example.com");
+    assert(!saved.text.includes(MP_TOKEN), "el PATCH devolvió el access token");
+    assert(!saved.text.includes(MP_PUB), "el PATCH devolvió la public key");
+    assert(!saved.text.includes(MP_WH), "el PATCH devolvió el webhook secret");
+
+    const got = await req("GET", "/api/admin/settings/mercadopago", { auth: true });
+    assertEq(got.json.source, "admin");
+    assertEq(got.json.accessTokenLast4, "1234");
+    assert(!got.text.includes(MP_TOKEN), "el GET filtró el access token");
+    assert(got.json.updatedBy, "falta updatedBy");
+
+    const db = require("../server/db");
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'mp_access_token'").get();
+    assert(row && row.value.startsWith("enc:v1:"), "el token no quedó cifrado");
+    assert(!row.value.includes(MP_TOKEN), "el token quedó en claro en la DB");
+    const settings = require("../server/lib/settings");
+    assertEq(settings.decryptSecret(row.value), MP_TOKEN, "el round-trip de cifrado falló");
+    assertEq(settings.getMpCredentials().accessToken, MP_TOKEN);
+    assertEq(settings.getMpCredentials().source, "admin");
+
+    const health = await req("GET", "/api/health");
+    assertEq(health.json.env.mpConfigured, true);
+    assertEq(health.json.env.mpWebhookSecretConfigured, true);
+
+    const audit = await req("GET", "/api/admin/audit-log?entity_type=settings", { auth: true });
+    const entries = audit.json.entries || audit.json;
+    const hit = entries.find(e => e.entity_id === "mercadopago");
+    assert(hit, "el cambio de Mercado Pago no quedó en el audit log");
+    const dump = JSON.stringify(hit);
+    assert(!dump.includes(MP_TOKEN), "el audit log guardó el access token");
+    assert(!dump.includes(MP_WH), "el audit log guardó el webhook secret");
+  });
+
+  await check("un campo en blanco conserva el valor actual", async () => {
+    const saved = await req("PATCH", "/api/admin/settings/mercadopago", {
+      auth: true, body: { accessToken: "", publicKey: "", webhookSecret: "" },
+    });
+    assertEq(saved.status, 200, saved.json && saved.json.error);
+    assertEq(saved.json.accessTokenLast4, "1234");
+    assertEq(saved.json.publicKeyLast4, "5678");
+    const settings = require("../server/lib/settings");
+    assertEq(settings.getMpCredentials().webhookSecret, MP_WH);
+  });
+
+  await check("con webhook secret el POST sin firma da 401", async () => {
+    const r = await req("POST", "/api/mercadopago/webhook?type=payment&data.id=1", { body: { type: "payment", data: { id: 1 } } });
+    assertEq(r.status, 401);
+  });
+
+  await check("sin SETTINGS_ENCRYPTION_KEY ni SESSION_SECRET no se puede guardar", async () => {
+    const settings = require("../server/lib/settings");
+    const prevKey = process.env.SETTINGS_ENCRYPTION_KEY;
+    const prevSess = process.env.SESSION_SECRET;
+    delete process.env.SETTINGS_ENCRYPTION_KEY;
+    delete process.env.SESSION_SECRET;
+    try {
+      let threw = false;
+      try { settings.setMpCredentials({ accessToken: MP_TOKEN, allowTest: false }); }
+      catch (err) {
+        threw = true;
+        assert(/SETTINGS_ENCRYPTION_KEY|SESSION_SECRET/.test(err.message), err.message);
+      }
+      assert(threw, "setMpCredentials debió negarse sin clave de cifrado");
+      assertEq(settings.canEncryptMpCredentials(), false);
+    } finally {
+      process.env.SETTINGS_ENCRYPTION_KEY = prevKey;
+      process.env.SESSION_SECRET = prevSess;
+    }
+  });
+
+  await check("DELETE vuelve a las variables de entorno", async () => {
+    process.env.MP_ACCESS_TOKEN = MP_ENV_TOKEN;
+    const del = await req("DELETE", "/api/admin/settings/mercadopago", { auth: true });
+    assertEq(del.status, 200, del.json && del.json.error);
+    assertEq(del.json.source, "env");
+    assertEq(del.json.accessTokenLast4, "9999");
+    const settings = require("../server/lib/settings");
+    assertEq(settings.getMpCredentials().accessToken, MP_ENV_TOKEN);
+    const db = require("../server/db");
+    assert(!db.prepare("SELECT 1 FROM settings WHERE key = 'mp_access_token'").get(), "quedó el token cifrado");
+    delete process.env.MP_ACCESS_TOKEN;
+    const none = await req("GET", "/api/admin/settings/mercadopago", { auth: true });
+    assertEq(none.json.source, "none");
+  });
+
+  // ==========================================================
   section("Páginas y fallbacks");
   // ==========================================================
   await check("/checkout sirve el HTML del checkout con la leyenda de captura", async () => {
@@ -770,6 +956,8 @@ async function main() {
     assert(r.text.includes("adminApp()"), "no parece el HTML del admin");
     assert(r.text.includes("view === 'recompra'"), "falta la sección de recompra");
     assert(r.text.includes("Guardar precios"), "falta el botón de guardar recompra");
+    assert(r.text.includes("Volver a variables de entorno"), "falta el botón para revertir Mercado Pago");
+    assert(r.text.includes("iphoneup.cl/api/mercadopago/webhook"), "falta la URL del webhook en el panel");
     assert(r.text.includes('<base href="/"'), "falta <base> para que /admin/ cargue JS y CSS");
     assert(r.text.includes('type="button" class="ac-btn-primary" @click="saveStockModal()"'), "Guardar stock no debe ser un submit");
   });
@@ -797,5 +985,6 @@ main()
       console.log(`\x1b[32m✓ ${passed} verificaciones HTTP OK\x1b[0m — rutas, auth y webhook en su lugar.`);
     }
     try { fs.rmSync(TMP_DIR, { recursive: true, force: true }); } catch {}
+    try { if (mpMock) mpMock.close(); } catch {}
     process.exit(failures.length ? 1 : 0);
   });

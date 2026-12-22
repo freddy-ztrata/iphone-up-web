@@ -2,10 +2,13 @@
 // (key TEXT PRIMARY KEY, value TEXT). Fuente de verdad de flags/parámetros que
 // el cliente puede cambiar sin tocar código (ej. la comisión del medio de pago).
 
+const crypto = require("crypto");
 const db = require("../db");
 
 const GET = db.prepare("SELECT value FROM settings WHERE key = ?");
 const SET = db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))");
+const SET_BY = db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, datetime('now'))");
+const DEL = db.prepare("DELETE FROM settings WHERE key = ?");
 
 function getRaw(key, fallback = null) {
   const row = GET.get(key);
@@ -13,6 +16,12 @@ function getRaw(key, fallback = null) {
 }
 function setRaw(key, value) {
   SET.run(key, String(value));
+}
+function setRawBy(key, value, userId) {
+  SET_BY.run(key, String(value), userId == null ? null : Number(userId));
+}
+function deleteRaw(key) {
+  DEL.run(key);
 }
 
 // ----- Comisión del medio de pago -----
@@ -432,10 +441,246 @@ function setEmailConfig(patch = {}) {
   return getEmailConfig();
 }
 
+// ----- Credenciales de Mercado Pago -----
+// Cascada por campo: valor cifrado en `settings` → variable de entorno.
+// El panel gana si un admin guardó alguna vez; DELETE borra las keys y vuelve
+// a las env. Los secretos se guardan con AES-256-GCM. La clave se deriva con
+// HKDF-SHA256 desde SETTINGS_ENCRYPTION_KEY, o desde SESSION_SECRET si esa
+// env no está. Sin ninguna de las dos, el admin no puede guardar.
+const MP_ENC_PREFIX = "enc:v1:";
+const MP_HKDF_SALT = Buffer.from("iphoneup-settings-v1");
+const MP_HKDF_INFO = Buffer.from("mp-credentials-aes-256-gcm");
+const MP_FIELDS = {
+  accessToken:   { db: "mp_access_token",   env: "MP_ACCESS_TOKEN" },
+  publicKey:     { db: "mp_public_key",     env: "MP_PUBLIC_KEY" },
+  webhookSecret: { db: "mp_webhook_secret", env: "MP_WEBHOOK_SECRET" },
+};
+const MP_ACCOUNT_KEYS = {
+  id: "mp_account_id",
+  nickname: "mp_account_nickname",
+  email: "mp_account_email",
+  siteId: "mp_account_site_id",
+};
+const MP_DB_KEYS = [
+  ...Object.values(MP_FIELDS).map(f => f.db),
+  ...Object.values(MP_ACCOUNT_KEYS),
+];
+
+function encryptionSecret() {
+  const dedicated = String(process.env.SETTINGS_ENCRYPTION_KEY || "").trim();
+  if (dedicated) return dedicated;
+  const session = String(process.env.SESSION_SECRET || "").trim();
+  return session || null;
+}
+
+function canEncryptMpCredentials() {
+  return Boolean(encryptionSecret());
+}
+
+function deriveMpKey() {
+  const secret = encryptionSecret();
+  if (!secret) {
+    throw new Error("No se pueden guardar credenciales: falta SETTINGS_ENCRYPTION_KEY (o SESSION_SECRET) en el servidor.");
+  }
+  return Buffer.from(crypto.hkdfSync("sha256", secret, MP_HKDF_SALT, MP_HKDF_INFO, 32));
+}
+
+function encryptSecret(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", deriveMpKey(), iv);
+  const enc = Buffer.concat([cipher.update(String(plain), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return MP_ENC_PREFIX + [iv, tag, enc].map(b => b.toString("base64")).join(":");
+}
+
+function decryptSecret(blob) {
+  const s = String(blob || "");
+  if (!s.startsWith(MP_ENC_PREFIX)) throw new Error("formato de secreto inválido");
+  const parts = s.slice(MP_ENC_PREFIX.length).split(":");
+  if (parts.length !== 3) throw new Error("formato de secreto inválido");
+  const iv = Buffer.from(parts[0], "base64");
+  const tag = Buffer.from(parts[1], "base64");
+  const data = Buffer.from(parts[2], "base64");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", deriveMpKey(), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+}
+
+function readDbMpSecret(dbKey) {
+  const raw = getRaw(dbKey);
+  if (raw == null || raw === "") return null;
+  try {
+    const plain = decryptSecret(raw);
+    return plain ? String(plain) : null;
+  } catch (err) {
+    console.warn("[settings] no se pudo descifrar", dbKey + ":", err.message);
+    return null;
+  }
+}
+
+function envMpValue(envName) {
+  const v = String(process.env[envName] || "").trim();
+  return v || null;
+}
+
+function last4(value) {
+  const s = String(value || "");
+  if (!s) return null;
+  return s.slice(-4);
+}
+
+function isBlankMp(value) {
+  return value == null || String(value).trim() === "";
+}
+
+// Devuelve { accessToken, publicKey, webhookSecret, source }.
+// source = 'admin' si algún campo sale de la DB, 'env' si todos salen de env,
+// 'none' si no hay ningún valor usable.
+function getMpCredentials() {
+  const out = { accessToken: "", publicKey: "", webhookSecret: "", source: "none" };
+  let fromAdmin = false;
+  let fromEnv = false;
+  for (const [field, spec] of Object.entries(MP_FIELDS)) {
+    const dbVal = readDbMpSecret(spec.db);
+    if (dbVal) {
+      out[field] = dbVal;
+      fromAdmin = true;
+      continue;
+    }
+    const envVal = envMpValue(spec.env);
+    if (envVal) {
+      out[field] = envVal;
+      fromEnv = true;
+    }
+  }
+  out.source = fromAdmin ? "admin" : (fromEnv ? "env" : "none");
+  return out;
+}
+
+function getMpAccountMeta() {
+  return {
+    id: getRaw(MP_ACCOUNT_KEYS.id) || null,
+    nickname: getRaw(MP_ACCOUNT_KEYS.nickname) || null,
+    email: getRaw(MP_ACCOUNT_KEYS.email) || null,
+    siteId: getRaw(MP_ACCOUNT_KEYS.siteId) || null,
+  };
+}
+
+function mpCredentialsMeta() {
+  const row = db.prepare(`
+    SELECT s.updated_at AS updatedAt, s.updated_by AS updatedById,
+           u.email AS updatedByEmail, u.name AS updatedByName
+    FROM settings s
+    LEFT JOIN users u ON u.id = s.updated_by
+    WHERE s.key IN ('mp_access_token', 'mp_public_key', 'mp_webhook_secret')
+    ORDER BY s.updated_at DESC
+    LIMIT 1
+  `).get();
+  if (!row) return { updatedAt: null, updatedBy: null };
+  return {
+    updatedAt: row.updatedAt || null,
+    updatedBy: row.updatedByEmail || row.updatedByName || (row.updatedById != null ? String(row.updatedById) : null),
+  };
+}
+
+// Vista segura para el admin: nunca incluye los valores completos.
+function getMpCredentialsStatus() {
+  const creds = getMpCredentials();
+  const account = getMpAccountMeta();
+  const meta = mpCredentialsMeta();
+  return {
+    accessTokenConfigured: Boolean(creds.accessToken),
+    accessTokenLast4: last4(creds.accessToken),
+    publicKeyConfigured: Boolean(creds.publicKey),
+    publicKeyLast4: last4(creds.publicKey),
+    webhookSecretConfigured: Boolean(creds.webhookSecret),
+    webhookSecretLast4: last4(creds.webhookSecret),
+    source: creds.source,
+    updatedAt: creds.source === "admin" ? meta.updatedAt : null,
+    updatedBy: creds.source === "admin" ? meta.updatedBy : null,
+    accountId: creds.source === "admin" ? account.id : null,
+    accountNickname: creds.source === "admin" ? account.nickname : null,
+    accountEmail: creds.source === "admin" ? account.email : null,
+    accountSiteId: creds.source === "admin" ? account.siteId : null,
+    encryptionReady: canEncryptMpCredentials(),
+  };
+}
+
+function validateMpCredentialValue(field, value, { allowTest } = {}) {
+  const s = String(value || "").trim();
+  const labels = { accessToken: "Access Token", publicKey: "Public Key", webhookSecret: "Webhook secret" };
+  const label = labels[field] || field;
+  if (!s) throw new Error(`${label} vacío`);
+  if (/[\s\r\n]/.test(s)) throw new Error(`${label} no puede tener espacios`);
+  if (field === "webhookSecret") {
+    if (s.length < 8 || s.length > 200) throw new Error("Webhook secret inválido (8–200 caracteres)");
+    return s;
+  }
+  if (s.startsWith("TEST-")) {
+    if (!allowTest) {
+      throw new Error(`${label}: las credenciales TEST- solo se aceptan con allowTest. En producción usa APP_USR-.`);
+    }
+    if (s.length < 12 || s.length > 250) throw new Error(`${label} TEST- con largo inválido`);
+    return s;
+  }
+  if (!s.startsWith("APP_USR-")) {
+    throw new Error(`${label} de producción debe empezar con APP_USR-`);
+  }
+  if (s.length < 20 || s.length > 250) throw new Error(`${label} con largo inválido`);
+  return s;
+}
+
+function setMpAccountMeta(account, userId) {
+  if (!account) return;
+  if (account.id != null && account.id !== "") setRawBy(MP_ACCOUNT_KEYS.id, String(account.id), userId);
+  if (account.nickname) setRawBy(MP_ACCOUNT_KEYS.nickname, String(account.nickname).slice(0, 120), userId);
+  if (account.email) setRawBy(MP_ACCOUNT_KEYS.email, String(account.email).slice(0, 254), userId);
+  if (account.siteId) setRawBy(MP_ACCOUNT_KEYS.siteId, String(account.siteId).slice(0, 16), userId);
+}
+
+// partial: { accessToken?, publicKey?, webhookSecret?, allowTest?, account?, userId? }
+// Campo en blanco = conservar el valor efectivo actual (DB o env).
+function setMpCredentials(partial = {}) {
+  if (!canEncryptMpCredentials()) {
+    throw new Error("No se pueden guardar credenciales: falta SETTINGS_ENCRYPTION_KEY (o SESSION_SECRET) en el servidor.");
+  }
+  const current = getMpCredentials();
+  const allowTest = !!partial.allowTest;
+  const next = {};
+  for (const field of Object.keys(MP_FIELDS)) {
+    const incoming = partial[field];
+    const value = isBlankMp(incoming) ? current[field] : String(incoming).trim();
+    if (!value) {
+      if (field === "accessToken") throw new Error("Access Token requerido");
+      next[field] = "";
+      continue;
+    }
+    next[field] = validateMpCredentialValue(field, value, { allowTest });
+  }
+  const userId = partial.userId;
+  for (const [field, spec] of Object.entries(MP_FIELDS)) {
+    if (!next[field]) {
+      deleteRaw(spec.db);
+      continue;
+    }
+    setRawBy(spec.db, encryptSecret(next[field]), userId);
+  }
+  if (partial.account) setMpAccountMeta(partial.account, userId);
+  return getMpCredentials();
+}
+
+function clearMpCredentials() {
+  for (const key of MP_DB_KEYS) deleteRaw(key);
+  return getMpCredentials();
+}
+
 module.exports = {
   getRaw, setRaw,
   getPaymentFee, setPaymentFee,
   getTradeinPrices, getTradeinStatus, setTradeinPrices, resetTradeinPrices, seedTradeinPricesIfNeeded,
   getEmailConfig, setEmailConfig, isEmail, parseEmailList, EMAIL_DEFAULTS,
   INTERNAL_TO_MAX,
+  getMpCredentials, getMpCredentialsStatus, setMpCredentials, clearMpCredentials,
+  validateMpCredentialValue, canEncryptMpCredentials,
+  encryptSecret, decryptSecret,
 };

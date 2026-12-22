@@ -23,6 +23,15 @@ function adminApp() {
     systemInfo: null,
     system: { loading: false, error: "", updatedAt: null, showJson: false },
     payFee: { enabled: true, pct: 3.5, saving: false },
+    mpCreds: {
+      accessTokenConfigured: false, accessTokenLast4: null,
+      publicKeyConfigured: false, publicKeyLast4: null,
+      webhookSecretConfigured: false, webhookSecretLast4: null,
+      source: "none", updatedAt: null, updatedBy: null,
+      accountId: null, accountNickname: null, accountEmail: null, accountSiteId: null,
+      encryptionReady: true, loading: false, saving: false, reverting: false,
+      accessToken: "", publicKey: "", webhookSecret: "",
+    },
     // Editor visual de recompra. `models` son filas de UI (con `id` para el
     // :key de Alpine). El objeto que espera el backend se arma recién al
     // guardar. `display` es el precio con formato chileno ($1.234.567).
@@ -302,7 +311,7 @@ function adminApp() {
       if (viewId === "dashboard") this.loadDashboard();
       if (viewId === "analytics") this.loadAnalytics();
       if (viewId === "recompra") this.loadTradein();
-      if (viewId === "settings") { this.loadUsers(); this.loadSystemInfo(); this.loadPaymentFee(); this.loadEmails(); }
+      if (viewId === "settings") { this.loadUsers(); this.loadSystemInfo(); this.loadPaymentFee(); this.loadMercadoPago(); this.loadEmails(); }
     },
 
     // Vistas visibles según rol (el sidebar itera sobre esto, no sobre `nav`).
@@ -568,6 +577,87 @@ function adminApp() {
         this.toast(err.message, "error");
       } finally {
         this.payFee.saving = false;
+      }
+    },
+
+    applyMpStatus(s) {
+      if (!s) return;
+      this.mpCreds.accessTokenConfigured = !!s.accessTokenConfigured;
+      this.mpCreds.accessTokenLast4 = s.accessTokenLast4 || null;
+      this.mpCreds.publicKeyConfigured = !!s.publicKeyConfigured;
+      this.mpCreds.publicKeyLast4 = s.publicKeyLast4 || null;
+      this.mpCreds.webhookSecretConfigured = !!s.webhookSecretConfigured;
+      this.mpCreds.webhookSecretLast4 = s.webhookSecretLast4 || null;
+      this.mpCreds.source = s.source || "none";
+      this.mpCreds.updatedAt = s.updatedAt || null;
+      this.mpCreds.updatedBy = s.updatedBy || null;
+      this.mpCreds.accountId = s.accountId || (s.account && s.account.id) || null;
+      this.mpCreds.accountNickname = s.accountNickname || (s.account && s.account.nickname) || null;
+      this.mpCreds.accountEmail = s.accountEmail || (s.account && s.account.email) || null;
+      this.mpCreds.accountSiteId = s.accountSiteId || (s.account && s.account.siteId) || null;
+      this.mpCreds.encryptionReady = s.encryptionReady !== false;
+    },
+    mpSourceLabel() {
+      if (this.mpCreds.source === "admin") return "panel";
+      if (this.mpCreds.source === "env") return "variables de entorno";
+      return "sin configurar";
+    },
+    mpLast4Label(last4) {
+      return last4 ? ("••••" + last4) : "—";
+    },
+    async loadMercadoPago() {
+      this.mpCreds.loading = true;
+      try {
+        const s = await this.api("GET", "/settings/mercadopago");
+        this.applyMpStatus(s);
+      } catch (err) {
+        this.toast(err.message, "error");
+      } finally {
+        this.mpCreds.loading = false;
+      }
+    },
+    async saveMercadoPago() {
+      if (this.mpCreds.saving) return;
+      this.mpCreds.saving = true;
+      try {
+        const s = await this.api("PATCH", "/settings/mercadopago", {
+          accessToken: this.mpCreds.accessToken,
+          publicKey: this.mpCreds.publicKey,
+          webhookSecret: this.mpCreds.webhookSecret,
+        });
+        this.applyMpStatus(s);
+        this.mpCreds.accessToken = "";
+        this.mpCreds.publicKey = "";
+        this.mpCreds.webhookSecret = "";
+        const who = s.accountNickname || s.accountEmail || "la cuenta";
+        this.toast("Mercado Pago vinculado a " + who + " ✓", "success");
+        this.loadSystemInfo();
+      } catch (err) {
+        this.toast(err.message, "error");
+      } finally {
+        this.mpCreds.saving = false;
+      }
+    },
+    async revertMercadoPago() {
+      if (this.mpCreds.reverting) return;
+      const ok = window.confirm(
+        "¿Volver a las variables de entorno? Se borrarán las credenciales guardadas en el panel. " +
+        "Los pagos pendientes de la cuenta actual no se podrán confirmar después del cambio."
+      );
+      if (!ok) return;
+      this.mpCreds.reverting = true;
+      try {
+        const s = await this.api("DELETE", "/settings/mercadopago");
+        this.applyMpStatus(s);
+        this.mpCreds.accessToken = "";
+        this.mpCreds.publicKey = "";
+        this.mpCreds.webhookSecret = "";
+        this.toast("Mercado Pago volvió a las variables de entorno", "success");
+        this.loadSystemInfo();
+      } catch (err) {
+        this.toast(err.message, "error");
+      } finally {
+        this.mpCreds.reverting = false;
       }
     },
 

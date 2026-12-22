@@ -762,7 +762,7 @@
           <button class="ac-tab" :class="{ active: settingsTab === 'users' }" @click="settingsTab = 'users'">Usuarios</button>
           <button class="ac-tab" :class="{ active: settingsTab === 'emails' }" @click="settingsTab = 'emails'; loadEmails()">Emails</button>
           <button class="ac-tab" :class="{ active: settingsTab === 'audit' }" @click="settingsTab = 'audit'; loadAudit()">Audit log</button>
-          <button class="ac-tab" :class="{ active: settingsTab === 'info' }" @click="settingsTab = 'info'">Sistema</button>
+          <button class="ac-tab" :class="{ active: settingsTab === 'info' }" @click="settingsTab = 'info'; loadMercadoPago(); loadSystemInfo()">Sistema</button>
         </div>
 
         <div x-show="settingsTab === 'users'">
@@ -1133,6 +1133,78 @@
             </div>
             <div style="margin-top:16px">
               <button class="ac-btn-primary" @click="savePaymentFee()" :disabled="payFee.saving" x-text="payFee.saving ? 'Guardando…' : 'Guardar comisión'"></button>
+            </div>
+          </div>
+
+          <div class="ac-setting-card">
+            <h3 class="ac-an-card-title">Mercado Pago</h3>
+            <p class="ac-page-sub" style="margin:0 0 14px">Cuenta que cobra el checkout. Los valores se guardan cifrados y nunca se vuelven a mostrar completos.</p>
+
+            <div class="ac-mp-status">
+              <div>
+                <span class="ac-mp-k">Cuenta</span>
+                <strong x-text="mpCreds.accountNickname || mpCreds.accountEmail || (mpCreds.accessTokenConfigured ? 'Configurada' : 'Sin vincular')"></strong>
+                <span class="ac-mp-sub" x-show="mpCreds.accountEmail && mpCreds.accountNickname" x-text="mpCreds.accountEmail"></span>
+              </div>
+              <div>
+                <span class="ac-mp-k">Sitio</span>
+                <strong x-text="mpCreds.accountSiteId || '—'"></strong>
+              </div>
+              <div>
+                <span class="ac-mp-k">Access Token</span>
+                <strong x-text="mpLast4Label(mpCreds.accessTokenLast4)"></strong>
+              </div>
+              <div>
+                <span class="ac-mp-k">Public Key</span>
+                <strong x-text="mpLast4Label(mpCreds.publicKeyLast4)"></strong>
+              </div>
+              <div>
+                <span class="ac-mp-k">Origen</span>
+                <strong x-text="mpSourceLabel()"></strong>
+              </div>
+            </div>
+            <p class="ac-edit-hint" x-show="mpCreds.updatedAt"
+               x-text="'Último cambio en el panel: ' + mpCreds.updatedAt + (mpCreds.updatedBy ? ' · ' + mpCreds.updatedBy : '')"></p>
+            <p class="ac-edit-hint" x-show="!mpCreds.encryptionReady" style="color:var(--danger)">
+              El servidor no tiene SETTINGS_ENCRYPTION_KEY ni SESSION_SECRET: no se pueden guardar credenciales desde el panel.
+            </p>
+
+            <div class="ac-edit-grid" style="margin-top:14px">
+              <div class="ac-edit-field">
+                <span>Access Token</span>
+                <input type="password" autocomplete="new-password" x-model="mpCreds.accessToken"
+                       :placeholder="mpCreds.accessTokenLast4 ? '••••' + mpCreds.accessTokenLast4 + ' · vacío = conservar' : 'APP_USR-…'" />
+              </div>
+              <div class="ac-edit-field">
+                <span>Public Key</span>
+                <input type="password" autocomplete="new-password" x-model="mpCreds.publicKey"
+                       :placeholder="mpCreds.publicKeyLast4 ? '••••' + mpCreds.publicKeyLast4 + ' · vacío = conservar' : 'APP_USR-…'" />
+              </div>
+              <div class="ac-edit-field" style="grid-column:1 / -1">
+                <span>Webhook secret</span>
+                <input type="password" autocomplete="new-password" x-model="mpCreds.webhookSecret"
+                       :placeholder="mpCreds.webhookSecretConfigured ? 'dejar en blanco para conservar el actual' : 'secreto del webhook'" />
+              </div>
+            </div>
+
+            <p class="ac-edit-hint" style="margin-top:12px">
+              Las credenciales de producción se obtienen en
+              <a href="https://www.mercadopago.cl/developers/panel/app" target="_blank" rel="noopener">mercadopago.cl/developers/panel/app</a>
+              (Checkout Pro). En el panel de Mercado Pago configura el webhook
+              <code>https://iphoneup.cl/api/mercadopago/webhook</code> con el evento <strong>Pagos</strong>.
+              Un campo en blanco conserva el valor actual.
+            </p>
+            <p class="ac-edit-hint" style="color:var(--warn)">
+              Si cambias de cuenta, los pagos pendientes de la cuenta anterior no se podrán confirmar.
+            </p>
+
+            <div class="ac-setting-actions">
+              <button class="ac-btn-primary" type="button" @click="saveMercadoPago()"
+                      :disabled="mpCreds.saving || mpCreds.reverting || !mpCreds.encryptionReady"
+                      x-text="mpCreds.saving ? 'Validando…' : 'Guardar'"></button>
+              <button class="ac-btn-danger" type="button" @click="revertMercadoPago()"
+                      :disabled="mpCreds.saving || mpCreds.reverting || mpCreds.source !== 'admin'"
+                      x-text="mpCreds.reverting ? 'Revirtiendo…' : 'Volver a variables de entorno'"></button>
             </div>
           </div>
 

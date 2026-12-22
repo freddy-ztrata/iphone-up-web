@@ -7,6 +7,7 @@
 // con la clave secreta del webhook (MP_WEBHOOK_SECRET).
 
 const crypto = require("crypto");
+const { getMpCredentials } = require("./settings");
 
 function parseSignatureHeader(header) {
   if (!header) return {};
@@ -23,7 +24,7 @@ function parseSignatureHeader(header) {
  * (modo permisivo) — en producción setea MP_WEBHOOK_SECRET para activarlo.
  */
 function verify(req) {
-  const secret = process.env.MP_WEBHOOK_SECRET;
+  const secret = getMpCredentials().webhookSecret;
   if (!secret) return { ok: true, reason: "no-secret-configured" };
 
   const sig = parseSignatureHeader(req.headers["x-signature"]);

@@ -27,10 +27,38 @@ El cliente debe:
    - Eventos: marcar **"Pagos"**.
 
 > **Importante:** el `Access Token` es **secreto** y nunca debe aparecer en el frontend.
-> Vive solo en el backend, como variable de entorno en Dokploy.
+> Vive solo en el backend.
 
-> Para **sandbox/testing**, MP entrega un par de credenciales `TEST-...`. Usar las mismas
-> variables pero con esos valores en un entorno aparte si quieres probar antes.
+> Para **sandbox/testing**, MP entrega un par de credenciales `TEST-...`. El panel las
+> rechaza salvo que se mande `allowTest`. En producción usa siempre `APP_USR-`.
+
+### Cambiar la cuenta desde el admin
+
+Después del primer deploy, un admin puede reemplazar Access Token, Public Key y
+Webhook secret en **Ajustes → Sistema → Mercado Pago**, sin tocar Dokploy:
+
+1. Pegar las credenciales de producción (`APP_USR-…`). Un campo en blanco conserva
+   el valor actual.
+2. El backend valida el Access Token contra Mercado Pago (`GET /users/me`) **antes**
+   de guardar y muestra nickname, email y `site_id` de la cuenta vinculada.
+3. Los secretos se guardan cifrados (AES-256-GCM) en la tabla `settings`. El GET
+   del admin solo devuelve last4, nunca el valor completo.
+4. El cambio aplica en el próximo checkout/webhook: no hace falta reiniciar.
+5. **Volver a variables de entorno** borra lo guardado en el panel y retoma
+   `MP_ACCESS_TOKEN` / `MP_PUBLIC_KEY` / `MP_WEBHOOK_SECRET`.
+
+Al cambiar de cuenta, los pagos pendientes de la cuenta anterior no se pueden
+confirmar: el Access Token nuevo no ve esos pagos.
+
+Webhook a configurar en Mercado Pago:
+
+- URL: `https://iphoneup.cl/api/mercadopago/webhook`
+- Evento: **Pagos**
+
+Para cifrar, el servidor necesita `SETTINGS_ENCRYPTION_KEY` o, si falta,
+`SESSION_SECRET`. Conviene definir `SETTINGS_ENCRYPTION_KEY` en Dokploy: si más
+adelante rotas `SESSION_SECRET` y las credenciales se cifraron con esa clave,
+el panel deja de poder leerlas (el fallback a env sigue funcionando).
 
 ### B) Chilexpress
 
@@ -79,6 +107,8 @@ solo que detrás hay un Express que expone `/api/...`).
    PUBLIC_URL=https://iphoneup.cl
    MP_ACCESS_TOKEN=APP_USR-...
    MP_PUBLIC_KEY=APP_USR-...
+   MP_WEBHOOK_SECRET=...
+   SETTINGS_ENCRYPTION_KEY=...   # recomendado; si falta se usa SESSION_SECRET
    CHILEXPRESS_API_KEY_RATING=...
    CHILEXPRESS_API_KEY_GEO=...
    CHILEXPRESS_ORIGIN_COUNTY_CODE=PROV
@@ -95,7 +125,7 @@ Una vez desplegado, abrir:
 https://iphoneup.cl/api/health
 ```
 Debe devolver `{"ok":true,"env":{"mpConfigured":true,"chilexpressConfigured":true,...}}`.
-Si alguno está en `false`, falta esa credencial en las env vars.
+Si `mpConfigured` está en `false`, no hay Access Token ni en el panel ni en las env vars.
 
 ---
 
@@ -169,7 +199,7 @@ Para resetear el archivo: `rm server/data/orders.json` (se recrea solo).
 
 ## 7. Cosas pendientes / mejoras posibles
 
-- Validar `x-signature` del webhook de MP con `MP_WEBHOOK_SECRET` (hoy se confía en `external_reference`).
+- El webhook valida `x-signature` cuando hay webhook secret (panel o `MP_WEBHOOK_SECRET`). Sin secreto el modo sigue siendo permisivo.
 - Reemplazar el archivo JSON por DB real cuando el volumen lo justifique.
 - Email transaccional al cliente cuando el pago se aprueba (Resend, SendGrid, etc.).
 - Hookear emisión automática de etiqueta de envío Chilexpress (API de Generación de OS).
