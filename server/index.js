@@ -139,12 +139,14 @@ app.get("/api/health", (_req, res) => {
       carts: db.prepare("SELECT COUNT(*) AS n FROM carts").get().n,
     };
   } catch (e) { emails.err = e.message; }
+  let mpCreds = { accessToken: "", webhookSecret: "" };
+  try { mpCreds = require("./lib/settings").getMpCredentials(); } catch (e) { /* DB caída: el health igual responde */ }
   res.json({
     ok: true,
     build: BUILD_SHA,
     env: {
-      mpConfigured: Boolean(process.env.MP_ACCESS_TOKEN && process.env.MP_ACCESS_TOKEN.startsWith("APP_USR-")),
-      mpWebhookSecretConfigured: Boolean(process.env.MP_WEBHOOK_SECRET),
+      mpConfigured: Boolean(mpCreds.accessToken && /^(APP_USR-|TEST-)/.test(mpCreds.accessToken)),
+      mpWebhookSecretConfigured: Boolean(mpCreds.webhookSecret),
       chilexpressConfigured,
       shippingMode: chilexpressConfigured ? "chilexpress" : "fallback-rates",
       useDbCatalog: process.env.USE_DB_CATALOG !== "false",
@@ -338,8 +340,13 @@ emailScheduler.start();
 app.listen(PORT, () => {
   console.log(`iPhone UP server listening on ${PUBLIC_URL} (port ${PORT}) — build ${BUILD_SHA}`);
   console.log(`[boot] USE_DB_CATALOG=${USE_DB_CATALOG}`);
-  if (!process.env.MP_ACCESS_TOKEN) console.warn("⚠️  MP_ACCESS_TOKEN no configurado — los pagos fallarán");
-  if (!process.env.MP_WEBHOOK_SECRET) console.warn("⚠️  MP_WEBHOOK_SECRET no configurado — webhook sin firma (inseguro)");
+  try {
+    const mp = require("./lib/settings").getMpCredentials();
+    if (!mp.accessToken) console.warn("⚠️  Mercado Pago sin Access Token (admin ni env) — los pagos fallarán");
+    if (!mp.webhookSecret) console.warn("⚠️  Mercado Pago sin webhook secret — webhook sin firma (inseguro)");
+  } catch (err) {
+    console.warn("⚠️  No se pudieron leer las credenciales de Mercado Pago:", err.message);
+  }
   if (!process.env.SESSION_SECRET) console.warn("⚠️  SESSION_SECRET no configurado — admin usa secret inseguro");
   if (!process.env.CHILEXPRESS_API_KEY_RATING) console.log("ℹ️  Sin Chilexpress API — usando tarifas fallback por región");
   if (!process.env.RESEND_API_KEY) console.log("ℹ️  Sin RESEND_API_KEY — emails en modo dry-run (se renderizan y loguean, no se envían)");
